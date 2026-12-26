@@ -43,7 +43,7 @@ export async function darkenPage({ data, w, h, images, shadings, fills, whites, 
   const backdrops = []; // faded photos under the text: paper (7.36)
   const covered = []; // photos with white shapes drawn over them later
   for (const d of images) {
-    const r = d.box;
+    const r = d.layer ? d.box : DPPdfDark.framedPart(data, w, h, d.box); // without its own white margins
     const at = [Math.max(0, Math.floor(r[0])), Math.max(0, Math.floor(r[1]))];
     at.push(Math.min(w, Math.ceil(r[2])) - at[0], Math.min(h, Math.ceil(r[3])) - at[1]);
     const layered = at[2] >= LAYER_MIN && at[3] >= LAYER_MIN && d.layer;
@@ -61,7 +61,7 @@ export async function darkenPage({ data, w, h, images, shadings, fills, whites, 
     if (!layered && DPPdfDark.isPaleBackdrop(data, w, h, r, textBoxes, later())) {
       flat++;
       backdrops.push({ r, over: later() });
-    } else if (DPPdfDark.isFlatGraphic(...look) && !DPPdfDark.isQrCode(...look)) flat++;
+    } else if ((DPPdfDark.isFlatGraphic(...look) && !DPPdfDark.isQrCode(...look)) || (!layered && DPPdfDark.isPageDrawing(data, w, h, r, textBoxes))) flat++;
     else {
       skip.push(r);
       if (layered) cutouts.push({ d, r });

@@ -470,6 +470,31 @@
   }
 
   /**
+   * The whole page drawn as one light picture (an infographic) under the page's text: it is the page, and
+   * is darkened like one. Photos, maps with shading and scans have far fewer smooth places.
+   */
+  const DRAWING_SMOOTH = 0.8; // of the samples equal their neighbors
+  const DRAWING_LIGHT = 0.5; // of them are light
+  const DRAWING_TEXTS = 10;
+  function isPageDrawing(data, w, h, box, runs) {
+    const [x0, y0, x1, y1] = [Math.max(0, Math.floor(box[0])), Math.max(0, Math.floor(box[1])), Math.min(w, Math.ceil(box[2])) - 1, Math.min(h, Math.ceil(box[3])) - 1];
+    if (runs.length < DRAWING_TEXTS || (x1 - x0) * (y1 - y0) < FRAME_PAGE * w * h) return false;
+    const near = (i, j) => Math.abs(data[i] - data[j]) <= 2 && Math.abs(data[i + 1] - data[j + 1]) <= 2 && Math.abs(data[i + 2] - data[j + 2]) <= 2;
+    let n = 0;
+    let smooth = 0;
+    let light = 0;
+    for (let y = y0; y < y1; y += 3) {
+      for (let x = x0; x < x1; x += 3) {
+        const i = (y * w + x) * 4;
+        n++;
+        if (near(i, i + 4) && near(i, i + w * 4)) smooth++;
+        if (0.3 * data[i] + 0.6 * data[i + 1] + 0.1 * data[i + 2] > 200) light++;
+      }
+    }
+    return smooth >= DRAWING_SMOOTH * n && light >= DRAWING_LIGHT * n;
+  }
+
+  /**
    * A faded photo that the page's text is written on (a newsletter's sky and beach, 7.36) is paper: it is
    * darkened with the page, else its text boxes stay light beside dark ones. `over`: pictures on top of it.
    */
@@ -1274,6 +1299,50 @@
   }
 
   /**
+   * A page that is one single picture (an exported map, 7.40) has its white margins inside the picture.
+   * Returns the box of the framed part, or `box` when the picture does not fill the page or its content is
+   * not a full rectangle, drawn up to all four corners: a scanned page is white around its text and stays whole.
+   */
+  const FRAME_PAGE = 0.9; // of the page is this picture
+  const FRAME_CORNER = 8; // px: this much of each corner ...
+  const FRAME_DRAWN = 0.7; // ... is not white in this share
+  function framedPart(data, w, h, box) {
+    const b = [Math.max(0, Math.floor(box[0])), Math.max(0, Math.floor(box[1])), Math.min(w, Math.ceil(box[2])), Math.min(h, Math.ceil(box[3]))];
+    if ((b[2] - b[0]) * (b[3] - b[1]) < FRAME_PAGE * w * h) return box;
+    const part = b.slice();
+    // The share of white on the outermost line of `part`: side 0 left, 1 top, 2 right, 3 bottom.
+    const white = (side) => {
+      const at = side < 2 ? part[side] : part[side] - 1;
+      const [from, to] = side % 2 ? [part[0], part[2]] : [part[1], part[3]];
+      let n = 0;
+      for (let k = from; k < to; k++) {
+        const i = (side % 2 ? at * w + k : k * w + at) * 4;
+        if (Math.min(data[i], data[i + 1], data[i + 2]) >= 240) n++;
+      }
+      return n / Math.max(1, to - from);
+    };
+    for (const side of [0, 1, 2, 3]) {
+      const step = side < 2 ? 1 : -1;
+      while (part[2] - part[0] > 0.3 * w && part[3] - part[1] > 0.3 * h && white(side) >= 0.995) part[side] += step;
+      // The blurred first line of the picture is nearly white too.
+      if (part[side] !== b[side] && white(side) >= 0.85) part[side] += step;
+    }
+    if (part.every((v, k) => v === b[k])) return box;
+    const drawn = (x, y) => { // two lines in, past a half-white first line
+      let n = 0;
+      for (let dy = 0; dy < FRAME_CORNER; dy++) {
+        for (let dx = 0; dx < FRAME_CORNER; dx++) {
+          const i = ((y + dy) * w + x + dx) * 4;
+          if (Math.min(data[i], data[i + 1], data[i + 2]) < 240) n++;
+        }
+      }
+      return n >= FRAME_DRAWN * FRAME_CORNER * FRAME_CORNER;
+    };
+    const far = [part[2] - 2 - FRAME_CORNER, part[3] - 2 - FRAME_CORNER];
+    return [part[0] + 2, far[0]].every((x) => [part[1] + 2, far[1]].every((y) => drawn(x, y))) ? part : box;
+  }
+
+  /**
    * The outermost lines of a kept photo are often half paper (its edge falls between two pixels) and
    * stay as a white hairline on the dark page (7.33): there the paper's share turns dark. Only where
    * white paper lies right outside, and only a line that is mixed with it along most of its length.
@@ -1788,7 +1857,7 @@
     return kept;
   }
 
-  const api = { keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, shadingRects, fillRects, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
+  const api = { keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, shadingRects, fillRects, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DPPdfDark = api;
 })(typeof self !== 'undefined' ? self : this);
