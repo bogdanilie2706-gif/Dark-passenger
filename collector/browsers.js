@@ -4,7 +4,9 @@
 //   Playwright's own Firefox builds fail to start on this machine (Windows side-by-side
 //   error for mozglue, see docs/DECISIONS.md), and BiDi has no media emulation, so the
 //   scheme is forced with the `layout.css.prefers-color-scheme.content-override` pref.
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { chromium } from 'playwright';
 
 // Firefox pref values: 0 = dark, 1 = light.
@@ -24,6 +26,33 @@ export function findFirefox(env = process.env, exists = existsSync) {
   if (!found) throw new Error('Firefox not found: install it or set FIREFOX_PATH');
   return found;
 }
+
+const LEFTOVER = /^(puppeteer_dev_firefox_profile|dp-sweep)-/;
+const LEFTOVER_AGE_MS = 24 * 3600 * 1000;
+
+/**
+ * Deletes the temporary Firefox profiles (70-170 MB each) that killed runs left in the temp folder:
+ * puppeteer deletes its profile only when the browser closes normally. Returns how many were deleted.
+ */
+export function cleanLeftovers(dir = tmpdir(), now = Date.now()) {
+  let deleted = 0;
+  let names = [];
+  try { names = readdirSync(dir); } catch { /* no temp folder */ }
+  for (const name of names) {
+    if (!LEFTOVER.test(name)) continue;
+    const full = path.join(dir, name);
+    try {
+      if (now - statSync(full).mtimeMs < LEFTOVER_AGE_MS) continue;
+      rmSync(path.join(full, 'parent.lock'), { force: true }); // fails while a Firefox uses the profile
+      rmSync(full, { recursive: true, force: true });
+      deleted++;
+    } catch { /* in use, or another run is deleting it */ }
+  }
+  return deleted;
+}
+
+// Every script that starts Firefox imports this file. Synchronous, so it never overlaps a measurement.
+cleanLeftovers();
 
 export const BROWSERS = ['firefox', 'chromium'];
 

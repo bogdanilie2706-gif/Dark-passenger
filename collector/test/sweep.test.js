@@ -1,6 +1,17 @@
 import test from 'node:test';
+import { existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { botCheck, buildSheet, hostKey, launchFailed, parseArgs, parseContrast, parseRobots, robotsAllowed, robotsAnswer, siteLine, skipReason } from '../sweep.mjs';
+import { botCheck, buildSheet, hostKey, launchFailed, parseArgs, parseContrast, parseRobots, robotsAllowed, robotsAnswer, runNode, siteLine, skipReason } from '../sweep.mjs';
+
+test('runNode gives the child its own temp folder and deletes it, also after the time limit', async () => {
+  const code = (end) => `const t = require('os').tmpdir(); require('fs').writeFileSync(t + '/x', ''); console.log(t); ${end}`;
+  for (const [end, ms, timedOut] of [['', 20000, false], ['setInterval(() => {}, 1000)', 3000, true]]) {
+    const r = await runNode(['-e', code(end)], ms);
+    assert.equal(r.timedOut, timedOut);
+    assert.match(r.output, /dp-sweep-/);
+    assert.equal(existsSync(r.output.trim()), false);
+  }
+});
 
 test('hostKey drops www and the path', () => {
   assert.equal(hostKey('https://www.Debian.org/intro/about'), 'debian.org');

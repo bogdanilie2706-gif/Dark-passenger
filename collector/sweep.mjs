@@ -6,12 +6,12 @@
 // --again: sweep 'ok' and 'defect' hosts again (never 'bot-check' or 'report').
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { findFirefox, FIREFOX_SCHEME_PREF } from './browsers.js';
-import { freemem } from 'os';
+import { freemem, tmpdir } from 'node:os';
 import { challengeReason } from './challenge.js';
 import { hostDir } from './render.js';
 
@@ -157,10 +157,16 @@ async function probe(url, shot) {
   }
 }
 
-/** Runs node with args; kills that process tree (only ours) after ms. */
-function runNode(args, ms) {
-  return new Promise((resolve) => {
-    const child = spawn(process.execPath, args, { cwd: __dirname, detached: process.platform !== 'win32' });
+/**
+ * Runs node with args; kills that process tree (only ours) after ms. The child gets its own temp folder,
+ * deleted afterwards: a killed one cannot delete its Firefox profile itself.
+ */
+export async function runNode(args, ms) {
+  const temp = await mkdtemp(path.join(tmpdir(), 'dp-sweep-'));
+  const result = await new Promise((resolve, reject) => {
+    const env = { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp };
+    const child = spawn(process.execPath, args, { cwd: __dirname, detached: process.platform !== 'win32', env });
+    child.on('error', reject);
     let output = '';
     let timedOut = false;
     const add = (d) => { output += d; };
@@ -172,7 +178,9 @@ function runNode(args, ms) {
       else try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
     }, Math.max(1, ms));
     child.on('close', () => { clearTimeout(timer); resolve({ output, timedOut }); });
-  });
+  }).finally(() => rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    .catch(() => {})); // still locked: cleanLeftovers() gets it a day later
+  return result;
 }
 
 const robotsByOrigin = new Map();
