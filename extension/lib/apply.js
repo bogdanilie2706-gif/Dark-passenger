@@ -1640,7 +1640,8 @@
               const inline = !isRoot && /url\(["']?data:image\/svg/i.test(img);
               const box = inline && { w: r.width, h: r.height, logo: isLogoNamed(el) };
               if (remove && inline && inlineIcons(img, cs, box, null, null) === img) remove = false; // an icon beside a wide text
-              if (!remove && !inline && (darkRoot || !isRoot && hasText)) {
+              const plain = !isRoot && !hasText; // no text on it: only a picture without any drawing in it is of interest
+              if (!remove && !inline && (darkRoot || !isRoot)) {
                 let t = bgTextureDone.get(el);
                 if (t && t.strip && t.map !== map) t = undefined; // made with other colors (popup)
                 if (t === true) remove = true;
@@ -1648,11 +1649,12 @@
                   writes.push(['background-image', groundSvgUrl(t.svg, (css, c) => mapCached('bg', css, c, null).css, t.mid)]);
                 } else if (t && t.strip) {
                   writes.push(['background-image', Color.cssUrl(t.strip)]);
+                  if (t.plate) writes.push(['background-position', '0px 0px']);
                 } else if (t && t.light) {
                   bgEff = Color.parse(t.light);
-                } else if (t === undefined && (isRoot || r.width >= TEXTURE_MIN_BOX && r.height >= TEXTURE_MIN_BOX || mayBeStrip(cs.backgroundRepeat, r.width, r.height) ||
+                } else if (t === undefined && (plain ? mayBePlainStrip(cs, r.width, r.height) : isRoot || r.width >= TEXTURE_MIN_BOX && r.height >= TEXTURE_MIN_BOX || mayBeStrip(cs.backgroundRepeat, r.width, r.height) ||
                   (r.width >= TITLE_BAR_MIN_W && r.height >= TITLE_BAR_MIN_H && (hasOwnText(el) || r.height <= TITLE_BAR_MAX_H && !!el.textContent.trim())))) {
-                  queueBgTexture(doc, el, cs, (css, c) => mapCached('bg', css, c, null).css);
+                  queueBgTexture(doc, el, cs, (css, c) => mapCached('bg', css, c, null).css, plain);
                 }
               }
               if (remove) {
@@ -2400,10 +2402,10 @@
     if (isInertSheet(r.href)) return [];
     try { return (r.styleSheet && r.styleSheet.cssRules) || null; } catch (e) { return null; }
   }
-  function isStylesheetLink(link) {
-    return /(^|\s)stylesheet(\s|$)/i.test(link.getAttribute('rel') || '');
 
   /** A <link> that carries a stylesheet (rel=stylesheet, also 'alternate stylesheet'). */
+  function isStylesheetLink(link) {
+    return /(^|\s)stylesheet(\s|$)/i.test(link.getAttribute('rel') || '');
   }
 
   /** Does the media attribute of a stylesheet <link> match this window? Yes when in doubt. */
@@ -3503,10 +3505,10 @@
     const now = c.now.slice(c.at, whole ? undefined : c.at + CHECK_SLICE).filter((el) => el.isConnected);
     c.at = whole ? c.now.length : c.at + CHECK_SLICE;
     const all = () => { a.check = null; for (const el of c.parts) a.roots.add(el); };
-    const before = now.map(look);
-    try {
     // The color is compared as it shows: whether it is written or inherited depends on the rules we can read.
     const look = (el) => [st.origBgCss.get(el), st.shownColor.get(el), ...Array.from(st.written.get(el) || []).filter(([p, v]) => !(p === 'color' ? st.shownColor.has(el) : /^(fill|stroke)$/.test(p) && v === st.shownColor.get(el))).map((w) => w.join(':')).sort()].join('|');
+    const before = now.map(look);
+    try {
       applyToElements(a.doc, a.win, now);
     } catch (e) { all(); return; }
     const moved = now.filter((el, i) => look(el) !== before[i]);
@@ -3559,9 +3561,9 @@
       a.doubt.clear();
       startCheck(a, st, parts);
     }
+    if (a.check) stepCheck(a, st, force);
     const roots = Array.from(a.roots);
     a.roots.clear();
-    if (a.check) stepCheck(a, st, force);
     // A whole-page re-read is planned (a burst of late sheets) and the body is read now: this one sees them all.
     if (a.rootTimer && roots.includes(a.doc.body)) {
       a.win.clearTimeout(a.rootTimer);
@@ -5731,9 +5733,11 @@
   // mostly white paper, a few flat colors (a photo on white has many), some ink. Gets the recolored
   // copy with the white made transparent.
   const FLAT_WHITE = 245;
+  const FLAT_EDGE_SHARE = 0.75; // the letters may touch the edge of a tightly cut picture (nordsee.com, 4.194)
+  const PAPER_INK_L = 0.45; // ink made for white paper: a dark brand color is lifted too once the paper is gone
   function isFlatWhiteLogo(data, w, h) {
     const total = w * h;
-    if (!total || !isWhiteBoxPixels(data, w, h)) return false;
+    if (!total || !isWhiteBoxPixels(data, w, h, FLAT_EDGE_SHARE)) return false;
     const counts = new Map();
     let opaque = 0;
     let white = 0;
@@ -5753,6 +5757,25 @@
     if (opaque < 0.95 * total || white < 0.4 * total || ink < 0.02 * total) return false;
     const top = Array.from(counts.values()).sort((a, b) => b - a).slice(0, 4).reduce((a, b) => a + b, 0);
     return top >= 0.92 * opaque;
+  }
+
+  const FLAT_LONG = 400;
+  /** The same for a picture read shrunk to w x h: there the soft edges of its letters look like many colors, so one on white paper is read again larger. */
+  function isFlatWhite(doc, src, data, w, h) {
+    if (isFlatWhiteLogo(data, w, h)) return true;
+    const nw = src.naturalWidth || src.width;
+    const nh = src.naturalHeight || src.height;
+    const k = Math.min(1, FLAT_LONG / Math.max(nw, nh));
+    const bw = Math.round(nw * k);
+    const bh = Math.round(nh * k);
+    if (!(bw > w * 1.5) || !bh || !isWhiteBoxPixels(data, w, h, FLAT_EDGE_SHARE / 2)) return false;
+    const c = doc.createElement('canvas');
+    c.width = bw;
+    c.height = bh;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    const b = svgRect(doc, src, nw, nh, bw, bh);
+    ctx.drawImage(src, b[0], b[1], b[2], b[3]);
+    return isFlatWhiteLogo(ctx.getImageData(0, 0, bw, bh).data, bw, bh);
   }
 
   /**
@@ -5975,7 +5998,7 @@
         const nh = src.naturalHeight || src.height;
         if ((cls.darkInk || cls.backdrop || cls.invert) && madeForDark(doc, img, cls)) return;
         if (cls.darkInk) withPaused(() => { if (!recolorIcon(doc, img, src, nw, nh, { pixels: liftDarkInkPixels })) backdropIcon(img); });
-        else if (!cls.backdrop && !cls.invert && isFlatWhiteLogo(data, w, h)) withPaused(() => recolorIcon(doc, img, src, nw, nh, { clearWhite: true }));
+        else if (!cls.backdrop && !cls.invert && isFlatWhite(doc, src, data, w, h)) withPaused(() => recolorIcon(doc, img, src, nw, nh, { clearWhite: true }));
         else if (cls.backdrop) withPaused(() => { if (!recolorIcon(doc, img, src, nw, nh)) backdropIcon(img); });
         else if (cls.invert) withPaused(() => invertIcon(img));
         else if (img.dataset[ATTR] === undefined && doc.defaultView) liftGrayLogo(doc, img, doc.defaultView.getComputedStyle(img).filter, data, w, h);
@@ -5990,7 +6013,7 @@
   const WHITE_BOX_EDGE_SHARE = 0.9;
 
   /** Pure: whether most border pixels of an RGBA image are opaque and near-white. */
-  function isWhiteBoxPixels(data, w, h) {
+  function isWhiteBoxPixels(data, w, h, share = WHITE_BOX_EDGE_SHARE) {
     let n = 0;
     let white = 0;
     const at = (x, y) => {
@@ -6000,7 +6023,7 @@
     };
     for (let x = 0; x < w; x++) { at(x, 0); if (h > 1) at(x, h - 1); }
     for (let y = 1; y < h - 1; y++) { at(0, y); if (w > 1) at(w - 1, y); }
-    return n > 0 && white / n >= WHITE_BOX_EDGE_SHARE;
+    return n > 0 && white / n >= share;
   }
 
   /** Whether visible text of the image's nearby ancestors (3 levels) is drawn over its box. */
@@ -6319,7 +6342,7 @@
   // never holds content: when it is light, each of its colors gets the dark one a box of that color gets.
   const STRIP_MAX = 4; // px, the thin side
   const STRIP_LONG_MAX = 1200;
-  const STRIP_MIN_BOX = 12;
+  const STRIP_MIN_BOX = 8;
   /** Pure: a repeated picture on a box of this size may be a strip (smaller boxes than for textures). Unit-tested. */
   function mayBeStrip(repeat, w, h) {
     return !/no-repeat/.test(String(repeat)) && w >= STRIP_MIN_BOX && h >= STRIP_MIN_BOX;
@@ -6350,6 +6373,73 @@
     }
     return true;
   }
+  // 4.175: a title bar or the end of a box cut from a sprite sheet (edecon.ro): pale gray all over, no letters and no
+  // drawing in it. It gets dark colors like a strip.
+  const PLATE_MIN_LONG = 40;
+  const PLATE_MIN_SIDE = 8;
+  const PLATE_MAX_AREA = 400000;
+  const PLATE_L = 0.7; // OKLab L
+  const PLATE_C = 0.03;
+  const PLATE_RISE = 0.35;
+  /** Pure: RGBA pixels that are light and gray, opaque all over or in one full rectangle (not letters). Unit-tested. */
+  function isPlatePixels(data, w) {
+    const all = Math.floor(data.length / 4);
+    let x0 = w, x1 = -1, y0 = all, y1 = -1;
+    for (let i = 0; i < all; i++) {
+      if (data[i * 4 + 3] < 250) continue;
+      const x = i % w;
+      const y = (i - x) / w;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+    const n = x1 < 0 ? 0 : (x1 - x0 + 1) * (y1 - y0 + 1);
+    if (n < all / 4) return false;
+    let seen = 0;
+    let pale = 0;
+    for (let i = 0; i < all; i++) {
+      if (data[i * 4 + 3] < 250) continue;
+      seen++;
+      const o = Color.rgbToOklch({ r: data[i * 4], g: data[i * 4 + 1], b: data[i * 4 + 2] });
+      if (o.l >= PLATE_L && o.c <= PLATE_C) pale++;
+    }
+    return n > 0 && seen >= n * 0.9 && pale >= seen * 0.98;
+  }
+  /** Pure: white becomes `base` (what a white box gets), the grays a little lighter: mapped one by one, the faint texture of a bar turned into dark smudges. */
+  function darkenPlatePixels(data, base) {
+    for (let i = 0; i < data.length; i += 4) {
+      const up = (255 - (data[i] + data[i + 1] + data[i + 2]) / 3) * PLATE_RISE;
+      data[i] = Math.round(base.r + up);
+      data[i + 1] = Math.round(base.g + up);
+      data[i + 2] = Math.round(base.b + up);
+    }
+  }
+  /** Pure: whether a box without text may show a strip or such a plate. Unit-tested. */
+  function mayBePlainStrip(cs, w, h) {
+    if (!/^auto( auto)?$/.test(cs.backgroundSize)) return false;
+    if (mayBeStrip(cs.backgroundRepeat, w, h)) return true;
+    return isSpritePosition(cs.backgroundPosition) && Math.max(w, h) >= PLATE_MIN_LONG && Math.min(w, h) >= PLATE_MIN_SIDE && w * h <= PLATE_MAX_AREA;
+  }
+  /** The dark copy of the part `c` of a sprite sheet, when that part is a plate; else null. */
+  function darkPlate(doc, src, c, mapBg) {
+    const w = Math.round(c.w);
+    const h = Math.round(c.h);
+    if (Math.max(w, h) < PLATE_MIN_LONG || Math.min(w, h) < PLATE_MIN_SIDE || w * h > PLATE_MAX_AREA) return null;
+    const cv = doc.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(src, -Math.round(c.x), -Math.round(c.y));
+    const id = ctx.getImageData(0, 0, w, h);
+    if (!isPlatePixels(id.data, w)) return null;
+    const white = { r: 255, g: 255, b: 255, a: 1 };
+    const base = Color.parse(mapBg(Color.toCss(white), white));
+    if (!base) return null;
+    darkenPlatePixels(id.data, base);
+    ctx.putImageData(id, 0, 0);
+    return cv.toDataURL('image/png');
+  }
   /** The dark copy (data address) of a light strip, or null. */
   function darkStrip(doc, src, w, h, mapBg) {
     const c = doc.createElement('canvas');
@@ -6362,7 +6452,7 @@
     ctx.putImageData(id, 0, 0);
     return c.toDataURL('image/png');
   }
-  function queueBgTexture(doc, el, cs, mapBg) {
+  function queueBgTexture(doc, el, cs, mapBg, plain) {
     const url = bgLogoUrl({ backgroundImage: cs.backgroundImage, backgroundRepeat: 'no-repeat' });
     let abs;
     try { abs = new URL(url, doc.baseURI); } catch (e) { bgTextureDone.set(el, false); return; }
@@ -6372,12 +6462,14 @@
     }
     bgTextureDone.set(el, 'pending');
     // A sprite sheet at its own size shows one part of it (itu.int's white card, 4.103).
-    const crop = /no-repeat/.test(cs.backgroundRepeat) ? textureCrop(spriteCrop(cs.backgroundPosition, cs.backgroundSize, el.offsetWidth, el.offsetHeight)) : null;
+    const whole = /no-repeat/.test(cs.backgroundRepeat) ? spriteCrop(cs.backgroundPosition, cs.backgroundSize, el.offsetWidth, el.offsetHeight) : null;
+    const crop = textureCrop(whole);
+    const sprite = !!whole && isSpritePosition(cs.backgroundPosition);
     const map = getState(doc).cacheMap;
     const repeat = cs.backgroundRepeat;
     const box = { w: el.offsetWidth, h: el.offsetHeight };
     const small = box.w < TEXTURE_MIN_BOX || box.h < TEXTURE_MIN_BOX;
-    if (small && !crop && (notStrips.has(abs.href) || isSpritePosition(cs.backgroundPosition))) {
+    if ((small || plain) && !crop && (notStrips.has(abs.href) || isSpritePosition(cs.backgroundPosition))) {
       bgTextureDone.set(el, false);
       return;
     }
@@ -6399,6 +6491,12 @@
           if (isStripSize(sw, sh) && mayBeStrip(repeat, box.w, box.h)) {
             const strip = darkStrip(doc, src, sw, sh, mapBg);
             return finish(strip ? { strip, map } : false);
+          }
+          const plate = sprite ? darkPlate(doc, src, whole, mapBg) : null;
+          if (plate) return finish({ strip: plate, plate: true, map });
+          if (plain) {
+            if (!whole) notStrips.add(abs.href);
+            return finish(false);
           }
           // Drawn at its own size it must fill the box to be the ground of the text.
           const fills = crop || /cover|100%/.test(cs.backgroundSize) || !/no-repeat/.test(repeat) || (sw >= box.w * 0.95 && sh >= box.h * 0.95);
@@ -6429,6 +6527,7 @@
       withPaused(() => {
         markOrig(el);
         el.style.setProperty('background-image', drop.svg ? groundSvgUrl(drop.svg, mapBg, drop.mid) : drop.strip ? Color.cssUrl(drop.strip) : 'none', 'important');
+        if (drop.plate) el.style.setProperty('background-position', '0px 0px', 'important');
         ownBg.add(el);
       });
     };
@@ -7150,7 +7249,7 @@
   }
 
   const api = {
-    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, isCssTriangle, textureCrop, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };

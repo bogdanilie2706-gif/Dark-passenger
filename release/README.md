@@ -5,7 +5,7 @@ Everything needed to submit Dark Passenger 0.2.0 (or 0.1.0, see below) to Firefo
 ## Files
 | file | what |
 |---|---|
-| `dark_passenger-0.2.0.zip` | the add-on package with the dark PDF viewer (not in git; rebuild below). Lint 2026-12-11: 0 errors, 2 warnings, both inside the unmodified PDF.js build (see reviewer notes) |
+| `dark_passenger-0.2.0.zip` | the add-on package with the dark PDF viewer (not in git; rebuild below). Lint 2026-12-26: 0 errors, 6 warnings, all inside the unmodified PDF.js files (see reviewer notes) |
 | `dark_passenger-0.1.0.zip` | the earlier package without the PDF viewer (built 2026-12-10, kept for reference) |
 | `listing.md` | name, summary, description, categories, tags to paste into the listing |
 | `privacy.md` | privacy policy (the add-on collects no data) |

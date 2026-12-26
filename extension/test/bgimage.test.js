@@ -154,3 +154,21 @@ test('weakestStop: a radial veil is at least as strong as its weakest color (4.1
   assert.strictEqual(f('radial-gradient(rgb(255, 255, 255), rgb(250, 250, 250)), url("a.jpg")'), null);
   assert.strictEqual(f('none'), null);
 });
+
+test('isPlatePixels: a pale gray bar without letters; ink, colors or holes make it something else (4.175, edecon.ro)', () => {
+  const px = (n, f) => { const d = new Uint8ClampedArray(n * 4); for (let i = 0; i < n; i++) d.set(f(i), i * 4); return d; };
+  assert.strictEqual(A.isPlatePixels(px(100, (i) => [220 + i % 30, 220 + i % 30, 222 + i % 30, 255]), 10), true);
+  assert.strictEqual(A.isPlatePixels(px(100, (i) => (i % 20 ? [240, 240, 240, 255] : [40, 40, 40, 255])), 10), false);
+  assert.strictEqual(A.isPlatePixels(px(100, () => [250, 240, 190, 255]), 10), false);
+  assert.strictEqual(A.isPlatePixels(px(100, (i) => [240, 240, 240, i % 2 ? 255 : 0]), 10), false);
+  assert.strictEqual(A.isPlatePixels(px(100, (i) => [240, 240, 240, i < 50 ? 255 : 0]), 10), true); // the end of a box, see-through below
+  const d = px(1, () => [235, 235, 235, 255]);
+  A.darkenPlatePixels(d, { r: 29, g: 32, b: 38 });
+  assert.deepStrictEqual(Array.from(d), [36, 39, 45, 255]);
+  const cs = (backgroundRepeat, backgroundPosition, backgroundSize = 'auto') => ({ backgroundRepeat, backgroundPosition, backgroundSize });
+  assert.strictEqual(A.mayBePlainStrip(cs('no-repeat', '-6px -285px'), 203, 16), true);
+  assert.strictEqual(A.mayBePlainStrip(cs('no-repeat', '-6px -285px'), 24, 24), false);
+  assert.strictEqual(A.mayBePlainStrip(cs('repeat-y', '0px 0px'), 193, 586), true);
+  assert.strictEqual(A.mayBePlainStrip(cs('repeat', '0px 0px', 'cover'), 900, 500), false);
+  assert.strictEqual(A.mayBePlainStrip(cs('no-repeat', '50% 50%'), 900, 500), false);
+});
