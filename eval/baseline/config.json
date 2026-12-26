@@ -360,6 +360,48 @@
       "type": "page",
       "url": "https://www.rijksmuseum.nl/en",
       "approved": "2026-12-25"
+    },
+    {
+      "id": "getbootstrap.com_docs-5.0-forms-checks-radios",
+      "type": "page",
+      "url": "https://getbootstrap.com/docs/5.0/forms/checks-radios/",
+      "approved": "2026-12-26"
+    },
+    {
+      "id": "mariadb.org",
+      "type": "page",
+      "url": "https://mariadb.org/",
+      "approved": "2026-12-26"
+    },
+    {
+      "id": "nextcloud.com",
+      "type": "page",
+      "url": "https://nextcloud.com/",
+      "approved": "2026-12-26"
+    },
+    {
+      "id": "visitestonia.com_en",
+      "type": "page",
+      "url": "https://visitestonia.com/en",
+      "approved": "2026-12-26"
+    },
+    {
+      "id": "www.digi24.ro",
+      "type": "page",
+      "url": "https://www.digi24.ro/",
+      "approved": "2026-12-26"
+    },
+    {
+      "id": "www.nationalrail.co.uk",
+      "type": "page",
+      "url": "https://www.nationalrail.co.uk/",
+      "approved": "2026-12-26"
+    },
+    {
+      "id": "www.uffizi.it_en",
+      "type": "page",
+      "url": "https://www.uffizi.it/en",
+      "approved": "2026-12-26"
     }
   ]
 }
