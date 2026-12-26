@@ -785,3 +785,13 @@ test('isLightInlineSvg: only a picture whose paints are all light (4.196)', () =
   assert.strictEqual(A.isLightInlineSvg(url('<path d="M0 0"/>')), false); // black by default
   assert.strictEqual(A.isLightInlineSvg('url("https://x.org/a.svg")'), false);
 });
+
+test('classifyIconPixels: black letters beside a mark of fine colored lines are lifted (4.197, uu.se)', () => {
+  const w = 20, h = 20, d = new Uint8ClampedArray(w * h * 4);
+  const put = (from, n, rgba) => { for (let i = from; i < from + n; i++) d.set(rgba, i * 4); };
+  put(0, 40, [189, 43, 48, 120]); // the ring, half see-through in the small sample
+  put(100, 12, [189, 43, 48, 255]);
+  put(200, 20, [0, 0, 0, 255]);
+  const cls = A.classifyIconPixels(d, w, h);
+  assert.deepStrictEqual([cls.darkInk, cls.backdrop, cls.invert], [true, false, false]);
+});

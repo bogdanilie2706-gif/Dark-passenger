@@ -251,3 +251,14 @@ test('rootClassTargets with a root: a wrapper given breakpoint classes (national
   assert.ok(got.length === 1 && got[0] === inside);
   assert.strictEqual(A.rootClassTargets(doc, idx, ['wide'], esc, root), null); // the wrapper's own color
 });
+
+test('selector indexes read escaped names whole: Tailwind bracket values and variants (4.198)', () => {
+  assert.strictEqual(A.subjectKey('.text-\\(--color-text-strong\\)'), 'c:text-(--color-text-strong)');
+  assert.strictEqual(A.subjectKey('.a .bg-\\[\\#fff\\]:not(.b)'), 'c:bg-[#fff]');
+  assert.strictEqual(A.subjectKey('.w-\\[calc\\(1px\\,2px\\)\\][data-x]'), 'c:w-[calc(1px,2px)]');
+  assert.strictEqual(A.subjectKey('& .x'), '');
+  const sheet = (selectorText, prop, value) => [{ cssRules: [{ selectorText, style: Object.assign([prop], { getPropertyValue: () => value }) }] }];
+  assert.deepStrictEqual([...A.colorRuleIndex(sheet('.focus\\:hover\\:red:hover', 'color', 'red')).keys], [['c:focus:hover:red', ['.focus\\:hover\\:red']]]);
+  const boxes = A.pseudoBoxIndex(sheet('.md\\:before\\:block::before', 'content', '""'));
+  assert.deepStrictEqual(boxes.keys.get('c:md:before:block'), ['.md\\:before\\:block']);
+});

@@ -2394,7 +2394,7 @@
     return splitTop(sel, (ch) => ch === ',').map((p) => (p.includes('&') ? p.split('&').join(':is(' + outer + ')') : ':is(' + outer + ') ' + p.trim())).join(', ');
   }
   /** Pure: a selector without its pseudo-elements, so it matches the element that hosts them. */
-  const hostSelector = (sel) => sel.replace(/::?(before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b(\([^)]*\))?/g, '').replace(/::[\w-]+(\([^)]*\))?/g, '').trim().replace(/([>+~])\s*(?=,|$)/g, '$1 *').replace(/^(?=,)/, '*').replace(/,\s*(?=,|$)/g, ', *') || '*';
+  const hostSelector = (sel) => sel.replace(/(?<!\\)::?(before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b(\([^)]*\))?/g, '').replace(/::[\w-]+(\([^)]*\))?/g, '').trim().replace(/([>+~])\s*(?=,|$)/g, '$1 *').replace(/^(?=,)/, '*').replace(/,\s*(?=,|$)/g, ', *') || '*';
   /** A rule with declarations: a style rule, or the bare declarations of an @media nested in one (no selector of their own). */
   const hasDeclarations = (r, outer) => !!r.style && (r.selectorText !== undefined || (!!outer && !r.cssRules));
 
@@ -2608,7 +2608,7 @@
   const CLASS_COLOR_PROP = /^(color|background(-[a-z-]+)?|border(-[a-z-]+)?|fill(-[a-z-]+)?|stroke(-[a-z-]+)?|text-shadow|box-shadow|outline(-[a-z-]+)?|text-decoration(-[a-z-]+)?|column-rule(-[a-z-]+)?|caret-color|accent-color|-webkit-text-fill-color|-webkit-text-stroke(-[a-z-]+)?|mix-blend-mode|filter|backdrop-filter|all|--.*)$/;
   const CLASS_SEL = /\.((?:[\w-]|\\[0-9a-fA-F]{1,6} ?|\\[^0-9a-fA-F])+)/g;
   const CLASS_INDEX_MIN_MS = 250;
-  const STATE_PSEUDO = /::?(before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b(\([^)]*\))?|::[\w-]+(\([^)]*\))?|:(hover|focus|focus-visible|focus-within|active|visited|link|any-link|target)(?![\w-])/g;
+  const STATE_PSEUDO = /(?<!\\)::?(before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b(\([^)]*\))?|::[\w-]+(\([^)]*\))?|(?<!\\):(hover|focus|focus-visible|focus-within|active|visited|link|any-link|target)(?![\w-])/g;
 
   /**
    * A class change on html/body (4.104): the elements the color rules naming the changed classes can
@@ -2750,7 +2750,7 @@
   // rules that set `content` create those boxes: index a key each such rule's subject must carry
   // (a class, id or tag of its rightmost compound). No key (`*::before`, `:is(...)::after`, nesting
   // with &) or an unreadable sheet: every element is checked, as before.
-  const PSEUDO_BOX = /::?(before|after)\b/i;
+  const PSEUDO_BOX = /(?<!\\)::?(before|after)\b/i; // not the one in Tailwind's `.md\:before\:block` (4.198)
   const PSEUDO_INDEX_MIN_MS = 1000;
 
   function splitTop(sel, isSep) {
@@ -2773,10 +2773,12 @@
 
   /** Key a selector's subject must carry ('c:cls', 'i:id', 't:tag'), or '' when there is none. */
   function subjectKey(sel) {
-    if (sel.includes('&')) return '';
-    let comp = splitTop(sel.trim(), (ch) => ch === ' ' || ch === '>' || ch === '+' || ch === '~').filter((s) => s.trim()).pop() || '';
+    if (/(^|[^\\])&/.test(sel)) return '';
+    // Escaped brackets are part of the name: Tailwind's `.text-\[\#333\]`, `.text-\(--ink\)` (fieldmuseum.org's titles were
+    // taken for texts without a color of their own and stayed dark, 4.198). Put aside while real brackets are cut.
+    let comp = splitTop(sel.trim().replace(/\\([()[\]])/g, (m, ch) => '\\' + String.fromCharCode(0xE000 + '()[]'.indexOf(ch))), (ch) => ch === ' ' || ch === '>' || ch === '+' || ch === '~').filter((s) => s.trim()).pop() || '';
     for (let prev = ''; prev !== comp; ) { prev = comp; comp = comp.replace(/\([^()]*\)/g, ''); }
-    comp = comp.replace(/\[[^\]]*\]/g, '');
+    comp = comp.replace(/\[[^\]]*\]/g, '').replace(/[\uE000-\uE003]/g, (ch) => '()[]'[ch.charCodeAt(0) - 0xE000]);
     const cls = CLASS_SEL.exec(comp);
     CLASS_SEL.lastIndex = 0;
     if (cls) return 'c:' + unescapeIdent(cls[1]);
@@ -2886,7 +2888,7 @@
   // ~9k inline styles per pass is gone.
   const COLOR_RULE_PROP = /^(color|all)$/;
   const UA_COLOR_TAGS = new Set(['a', 'area', 'button', 'input', 'select', 'textarea', 'option', 'optgroup', 'mark', 'legend', 'font', 'basefont', 'table', 'dialog', 'meter', 'progress', 'hr', 'img', 'svg', 'math', 'iframe', 'video', 'canvas', 'summary', 'details', 'fieldset', 'html', 'body']);
-  const STATE_CLASS = /:(hover|focus|focus-visible|focus-within|active|visited|link|any-link|target|target-within|checked|disabled|enabled|invalid|valid|in-range|out-of-range|required|optional|placeholder-shown|open|closed|popover-open|modal|indeterminate|default|read-only|read-write|user-invalid|user-valid|autofill|-webkit-autofill|playing|paused|fullscreen|defined|current|past|future)(?![\w-])/g;
+  const STATE_CLASS = /(?<!\\):(hover|focus|focus-visible|focus-within|active|visited|link|any-link|target|target-within|checked|disabled|enabled|invalid|valid|in-range|out-of-range|required|optional|placeholder-shown|open|closed|popover-open|modal|indeterminate|default|read-only|read-write|user-invalid|user-valid|autofill|-webkit-autofill|playing|paused|fullscreen|defined|current|past|future)(?![\w-])/g;
   const STATE_AFTER_BOUNDARY = new RegExp('(^|[\\s>+~(,])' + STATE_CLASS.source, 'g');
   /** Index of the ')' that closes the '(' at `from`, or -1. */
   function closingBracket(s, from) {
@@ -2950,7 +2952,7 @@
           for (let i = 0; i < r.style.length && !hit; i++) hit = COLOR_RULE_PROP.test(r.style[i]);
           if (hit) {
             for (const full of splitTop(selText, (ch) => ch === ',')) {
-              if (/::|:(before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b/i.test(full)) continue; // colors a pseudo-element, not the element
+              if (/::|(?<!\\):(before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b/i.test(full)) continue; // colors a pseudo-element, not the element
               // :has() depends on descendants: match as if it held. One such rule used to count as
               // "any element" and switched the whole index off (ikea.com, mailchimp.com, 4.104).
               const sel = withoutHas(withoutLooseNot(full));
@@ -5070,6 +5072,7 @@
     let dark = 0; // dark ink pixels (text of a wordmark): neutral, or colored but very dark
     let darkColored = 0; // dark pixels of a real color (#003299 navy ink, 4.93)
     let light = 0; // pixels already light enough for a dark page (4.94)
+    let thin = 0; // vivid color of fine lines, half see-through in the small sample (uu.se's ring, 4.197)
     for (let i = 0; i < total; i++) {
       const a = data[i * 4 + 3] / 255;
       if (a < 0.2) {
@@ -5084,7 +5087,10 @@
       if (o.l < 0.45 && o.c >= 0.08) darkColored++;
       if (o.l >= 0.7) light++;
       if ((o.l < 0.4 && o.c < 0.06) || o.l < 0.35) dark++;
-      else if (a >= 0.8 && o.c >= 0.1 && o.l >= 0.45) vivid++;
+      else if (o.c >= 0.1 && o.l >= 0.45) {
+        if (a >= 0.8) vivid++;
+        else if (o.l < 0.7) thin++;
+      }
       n++;
     }
     const transparentFrac = total ? transparent / total : 0;
@@ -5103,7 +5109,7 @@
     // 4.94: or some dark ink beside parts that already read on a dark page (ietf.org: black letters
     // under light gray diamonds and a yellow line): only the dark ink is lifted.
     const darkInk = !invert && n > 0 && transparentFrac >= 0.3 && ((darkColored >= 0.9 * n && vivid === 0) ||
-      (!backdrop && dark >= 0.1 * n && dark + light + vivid >= 0.8 * n)) ||
+      (!backdrop && dark >= 0.1 * n && dark + light + vivid + thin >= 0.8 * n)) ||
       // 4.98: a dark brand-colored wordmark beside a vivid mark of the brand (ucl.ac.uk's purple
       // letters and dome, 29.7% see-through): only the dark ink is lifted, the mark keeps its color.
       (!invert && n > 0 && transparentFrac >= 0.25 && darkColored >= 0.5 * n && darkColored + vivid + light >= 0.9 * n) ||
@@ -6699,7 +6705,7 @@
 
   /** Pure: a state rule's selector at rest ('.bar:hover .x' -> '.bar .x'), or '' when that says nothing. */
   function restSelector(sel) {
-    const s = sel.replace(/::?(before|after)\b.*$/i, '').replace(/:(hover|focus-visible|focus-within|focus|active)\b(?!-)/g, '');
+    const s = sel.replace(/(?<!\\)::?(before|after)\b.*$/i, '').replace(/(?<!\\):(hover|focus-visible|focus-within|focus|active)\b(?!-)/g, '');
     return /^[>+~]|:(is|not|where|has)\(\s*[,)]|(^|[\s>+~,(])([,)]|$)/.test(s.trim()) ? '' : s.trim();
   }
 
