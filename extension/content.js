@@ -271,7 +271,7 @@
       }
       if (!again && themeEnabled()) tintLearned({ ...lastEntry, mapping: res.mapping }); // saving it takes 0.3-1.4 s more
       const shown = again && lastEntry ? lastEntry.mapping : null;
-      const moved = DPTheme.movedColors(shown, res.mapping);
+      const moved = DPTheme.movedColors(shown, res.mapping, shown && shownColors(shown));
       const { entry, next } = await DPStorage.updateSite(area, host, Date.now(),
         (e) => ({ ...e, mapping: res.mapping, modelVersion: res.version }));
       if (DPStorage.skipsTheme(entry) || !themeEnabled()) return;
@@ -297,6 +297,14 @@
     }).finally(() => {
       building = false;
     });
+  }
+
+  // What a page themed with this mapping shows for a color; text as it stands on the page itself.
+  function shownColors(mapping) {
+    const map = DPTheme.mapFnFromMapping(mapping, DPBaseline.mapColor);
+    const [r, g, b] = pageLight || [255, 255, 255];
+    const page = map('bg', { r, g, b, a: 1 }, {});
+    return (role, c) => map(role === 'link' ? 'text' : role, c, { bg: page });
   }
 
   function insertEarlyStyle() {

@@ -378,8 +378,11 @@ test('movedColors: small shade moves do not count, a visible move or a new color
   const a = { 'text|35,30,21,1': [212, 206, 197], 'bg|255,255,255,1': [20, 20, 20] };
   assert.deepStrictEqual(T.movedColors(a, { ...a, 'text|35,30,21,1': [204, 198, 190] }), []);
   assert.deepStrictEqual(T.movedColors(a, { 'bg|255,255,255,1': [20, 20, 20] }), []); // a color that is gone
-  assert.deepStrictEqual(T.movedColors(a, { ...a, 'text|35,30,21,1': [188, 183, 176] }), ['text|35,30,21,1']);
+  assert.deepStrictEqual(T.movedColors(a, { ...a, 'text|35,30,21,1': [172, 168, 161] }), ['text|35,30,21,1']);
+  assert.deepStrictEqual(T.movedColors(a, { ...a, 'text|35,30,21,1': [190, 184, 176] }), []); // letters stay readable
   assert.deepStrictEqual(T.movedColors(a, { ...a, 'bg|240,240,240,1': [30, 30, 30] }), ['bg|240,240,240,1']);
+  const shows = () => ({ r: 32, g: 32, b: 32, a: 1 });
+  assert.deepStrictEqual(T.movedColors(a, { ...a, 'bg|240,240,240,1': [30, 30, 30], 'bg|200,0,0,1': [150, 0, 0] }, shows), ['bg|200,0,0,1']);
   assert.strictEqual(T.movedColors(null, a), null);
 });
 

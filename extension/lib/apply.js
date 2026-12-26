@@ -2369,7 +2369,11 @@
     const out = [];
     const walk = (list, outer, path) => {
       for (const r of Array.from(list)) {
-        if (r.href !== undefined && r.styleSheet !== undefined) return false; // @import
+        if (isImport(r)) {
+          const inner = importedRules(r);
+          if (inner === null || !walk(inner, outer, path + '/' + groupName(r))) return false;
+          continue;
+        }
         if (hasDeclarations(r, outer)) {
           const sel = r.selectorText === undefined ? outer : nestSelector(hostSelector(r.selectorText), outer);
           if (setsColorProp(r.style, COLOR_PROP)) out.push({ sel, style: r.style, path });
@@ -2392,6 +2396,12 @@
   const isInertSheet = (href) => INERT_SHEET.test(href || '');
 
   /** A <link> that carries a stylesheet (rel=stylesheet, also 'alternate stylesheet'). */
+  const isImport = (r) => r.href !== undefined && r.styleSheet !== undefined;
+  /** The rules an @import brings: none for web fonts (garmin.com, 4.193), null when they can't be read. */
+  function importedRules(r) {
+    if (isInertSheet(r.href)) return [];
+    try { return (r.styleSheet && r.styleSheet.cssRules) || null; } catch (e) { return null; }
+  }
   function isStylesheetLink(link) {
     return /(^|\s)stylesheet(\s|$)/i.test(link.getAttribute('rel') || '');
   }
@@ -2468,7 +2478,11 @@
     const sets = new Map();
     const walk = (list, path) => {
       for (const r of Array.from(list)) {
-        if (r.href !== undefined && r.styleSheet !== undefined) return false; // @import
+        if (isImport(r)) {
+          const inner = importedRules(r);
+          if (inner === null || !walk(inner, path + '/' + groupName(r))) return false;
+          continue;
+        }
         const cond = String(r.conditionText || '');
         for (const m of cond.match(/--[\w-]+/g) || []) used.add(m); // @container style(--x: ...)
         if (r.style) {
@@ -3447,10 +3461,17 @@
   /**
    * Something happened that can recolor the page, but mostly doesn't: a style file of another host that we can't read
    * (trekbikes.com's chat and popup widgets: 5800 elements read again for each, 4.180), a class or style on <html> or
-   * <body>. A sample of the page is read again; returns the elements to read again: none, those of the few kinds that
-   * look different now, or all of `parts` when many do or a sample won't do. parts: [<html>], or elements with all in them.
+   * <body>. A sample of the page is read again, a few elements per frame: in one go it held trekbikes.com for 0.45 s
+   * while it scrolled (4.193). Notes the check in a.check, or queues `parts` when a sample won't do.
+   * parts: [<html>], or elements with all in them.
    */
-  function recoloredParts(a, st, parts) {
+  function startCheck(a, st, parts) {
+    const old = a.check;
+    a.check = null;
+    const all = checkSample(a, st, old ? (parts.concat(old.parts).includes(a.doc.documentElement) ? [a.doc.documentElement] : Array.from(new Set(old.parts.concat(parts)))) : parts, old);
+    if (all) for (const el of all) a.roots.add(el);
+  }
+  function checkSample(a, st, parts, old) {
     const html = a.doc.documentElement;
     if (!st.htmlDone || a.onIdle || a.carry.length || a.roots.has(html) || a.roots.has(a.doc.body)) return parts;
     const all = new Set();
@@ -3467,15 +3488,34 @@
     const now = a.opened ? parkHidden(els, a.win).now : els; // closed boxes are read when they open
     // The color is compared as it shows: whether it is written or inherited depends on the rules we can read.
     const look = (el) => [st.origBgCss.get(el), st.shownColor.get(el), ...Array.from(st.written.get(el) || []).filter(([p, v]) => !(p === 'color' ? st.shownColor.has(el) : /^(fill|stroke)$/.test(p) && v === st.shownColor.get(el))).map((w) => w.join(':')).sort()].join('|');
+    // What an unfinished check found counts on: those elements have their new colors already.
+    a.check = { parts, kinds, now, at: 0, max: MOVED_KINDS_MAX * new Set(kinds.values()).size, names: old ? old.names : new Set() };
+    return null;
+  }
+
+  const CHECK_SLICE = 60;
+  /** The next slice of a.check (all of it with `whole`). When it ends, or many look different, queues what has to be read again. */
+  function stepCheck(a, st, whole) {
+    const c = a.check;
+    const html = a.doc.documentElement;
+    if (a.roots.has(html) || a.roots.has(a.doc.body)) { // all is read again anyway
+      a.check = null;
+      return;
+    }
+    const now = c.now.slice(c.at, whole ? undefined : c.at + CHECK_SLICE).filter((el) => el.isConnected);
+    c.at = whole ? c.now.length : c.at + CHECK_SLICE;
+    const all = () => { a.check = null; for (const el of c.parts) a.roots.add(el); };
     const before = now.map(look);
     try {
       applyToElements(a.doc, a.win, now);
-    } catch (e) { return parts; }
+    } catch (e) { all(); return; }
     const moved = now.filter((el, i) => look(el) !== before[i]);
-    if (!moved.length) return [];
-    const names = new Set(moved.map((el) => kinds.get(el)));
-    if (moved.includes(html) || moved.includes(a.doc.body) || names.size > MOVED_KINDS_MAX * new Set(kinds.values()).size) return parts;
-    return Array.from(kinds.keys()).filter((el) => names.has(kinds.get(el)));
+    for (const el of moved) c.names.add(c.kinds.get(el));
+    if (moved.includes(html) || moved.includes(a.doc.body) || c.names.size > c.max) all();
+    else if (c.at >= c.now.length) {
+      a.check = null;
+      if (c.names.size) for (const [el, k] of c.kinds) if (c.names.has(k)) a.roots.add(el);
+    }
   }
 
   function flush(force) {
@@ -3513,14 +3553,15 @@
     if (a.unsure) {
       a.unsure = false;
       a.doubt.clear();
-      for (const el of recoloredParts(a, st, [html])) a.roots.add(el);
+      startCheck(a, st, [html]);
     } else if (a.doubt.size) {
       const parts = Array.from(a.doubt);
       a.doubt.clear();
-      for (const el of recoloredParts(a, st, parts)) a.roots.add(el);
+      startCheck(a, st, parts);
     }
     const roots = Array.from(a.roots);
     a.roots.clear();
+    if (a.check) stepCheck(a, st, force);
     // A whole-page re-read is planned (a burst of late sheets) and the body is read now: this one sees them all.
     if (a.rootTimer && roots.includes(a.doc.body)) {
       a.win.clearTimeout(a.rootTimer);
@@ -3560,7 +3601,7 @@
       }
       a.lastPass = Date.now();
     }
-    if (active === a && (a.carry.length || a.roots.size)) scheduleFlush();
+    if (active === a && (a.carry.length || a.roots.size || a.check)) scheduleFlush();
     else if (active === a && a.onIdle && a.doc.readyState !== 'loading' && !stylesheetsPending(a)) {
       // Parsed, stylesheets in, nothing queued: every element has been themed once (4.29). A sheet
       // that loads later re-queues its targets and brings us back here.
@@ -3618,7 +3659,8 @@
       repairs: new WeakMap(), // element -> how often its style was put right lately (repairStyle)
       scratch: null, // an element of our own, to read an old style attribute
       doubt: new Set(), // the same for parts of the page: what a late style file names
-      unsure: false, // something changed that may recolor the page, or nothing at all (recoloredParts)
+      unsure: false, // something changed that may recolor the page, or nothing at all (startCheck)
+      check: null, // that question, half answered (stepCheck)
       styles: new Set(), // <style> elements written late, not looked at yet (lateStyles)
       stylesTimer: 0,
       onIdle: typeof opts.onIdle === 'function' ? opts.onIdle : null,
@@ -3727,7 +3769,7 @@
 
   /** Elements and roots still queued for the observer (0 when idle or not observing). */
   function pendingWork() {
-    return active ? active.carry.length + active.roots.size + active.doubt.size + (active.unsure ? 1 : 0) : 0;
+    return active ? active.carry.length + active.roots.size + active.doubt.size + (active.unsure || active.check ? 1 : 0) : 0;
   }
 
   const COLOR_TRANSITION = /color$|shadow$|^--|^(background|background-image|border|border-(top|right|bottom|left|block|inline)|outline|fill|stroke|filter|text-decoration)$/;

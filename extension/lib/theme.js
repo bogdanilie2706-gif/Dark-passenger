@@ -615,15 +615,25 @@
   /**
    * Pure: the colors (mapping keys) that would look different on a page themed with mapping `a` if it got `b`:
    * new in b, or moved by more than nobody notices. A theme learned again is always saved, but the open page only
-   * gets these (4.115, 4.111); null when there is nothing to compare.
+   * gets these (4.115, 4.111); null when there is nothing to compare. `shownNow(role, color)`: what the page shows now
+   * for a color `a` does not have.
    */
   const SAME_LOOK = 0.03; // OKLab distance
-  function movedColors(a, b) {
+  const SAME_TEXT = 0.08; // letters, still readable as they are: emag.ro read its whole page again for #c7c7c7 -> #dadcdd (4.193)
+  function movedColors(a, b, shownNow) {
     if (!a || !b) return null;
     return Object.keys(b).filter((k) => {
-      if (!a[k]) return true;
-      const x = M.rgbToOklab(a[k]), y = M.rgbToOklab(b[k]);
-      return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) > SAME_LOOK;
+      const [role, light] = k.split('|');
+      const text = role === 'text' || role === 'link';
+      let old = a[k];
+      if (!old) { // a color not learned before is on the page too, in the color made up for it
+        if (!shownNow) return true;
+        const [r, g, bl, al] = light.split(',').map(Number);
+        const c = shownNow(role, { r, g, b: bl, a: al });
+        old = [c.r, c.g, c.b];
+      }
+      const x = M.rgbToOklab(old), y = M.rgbToOklab(b[k]);
+      return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) > (text ? SAME_TEXT : SAME_LOOK);
     });
   }
 

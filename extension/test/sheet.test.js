@@ -23,6 +23,19 @@ test('sheetColorSelectors: unreadable or @import -> null', () => {
   assert.strictEqual(A.sheetColorSelectors({ cssRules: [{ href: 'x.css', styleSheet: {} }] }), null);
 });
 
+test('@import: web fonts are skipped, a readable file is walked (4.193, garmin.com)', () => {
+  const decl = (o) => Object.assign(Object.keys(o), { getPropertyValue: (k) => o[k] || '', cssText: Object.keys(o).map((k) => k + ':' + o[k]).join(';') });
+  const rule = { selectorText: '.a', style: decl({ color: 'var(--x)' }), cssRules: [] };
+  const font = { href: 'https://fonts.googleapis.com/css2?family=A', get styleSheet() { return { get cssRules() { throw new Error('SecurityError'); } }; } };
+  const other = { href: 'https://cdn.example/x.css', styleSheet: { get cssRules() { throw new Error('SecurityError'); } } };
+  const local = { href: 'https://a.example/x.css', styleSheet: { cssRules: [rule] } };
+  assert.deepStrictEqual(A.sheetColorSelectors({ cssRules: [font, rule] }), ['.a']);
+  assert.deepStrictEqual(A.sheetColorSelectors({ cssRules: [local] }), ['.a']);
+  assert.strictEqual(A.sheetColorSelectors({ cssRules: [other, rule] }), null);
+  assert.ok(A.varPart([{ cssRules: [font, local] }]).used.has('--x'));
+  assert.strictEqual(A.varPart([{ cssRules: [other] }]), null);
+});
+
 test('sheetColorSelectors: custom properties that hold numbers or sizes are not colors (4.104)', () => {
   const decl = (o) => Object.assign(Object.keys(o), { getPropertyValue: (k) => o[k] });
   const r = (sel, o) => ({ selectorText: sel, style: decl(o) });
