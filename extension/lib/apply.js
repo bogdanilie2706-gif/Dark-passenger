@@ -2394,8 +2394,6 @@
   // every index off, and the whole page read again when it arrived (workspace.google.com: 5 times, 4.111).
   const INERT_SHEET = /^https?:\/\/(?:fonts\.googleapis\.com\/(?:css2?|icon)\b|fonts\.bunny\.net\/css|(?:use|p)\.typekit\.net\/|accounts\.google\.com\/gsi\/style$)/i;
   const isInertSheet = (href) => INERT_SHEET.test(href || '');
-
-  /** A <link> that carries a stylesheet (rel=stylesheet, also 'alternate stylesheet'). */
   const isImport = (r) => r.href !== undefined && r.styleSheet !== undefined;
   /** The rules an @import brings: none for web fonts (garmin.com, 4.193), null when they can't be read. */
   function importedRules(r) {
@@ -2404,6 +2402,8 @@
   }
   function isStylesheetLink(link) {
     return /(^|\s)stylesheet(\s|$)/i.test(link.getAttribute('rel') || '');
+
+  /** A <link> that carries a stylesheet (rel=stylesheet, also 'alternate stylesheet'). */
   }
 
   /** Does the media attribute of a stylesheet <link> match this window? Yes when in doubt. */
@@ -3486,8 +3486,6 @@
     const els = samplePage(kinds);
     if (!els) return parts;
     const now = a.opened ? parkHidden(els, a.win).now : els; // closed boxes are read when they open
-    // The color is compared as it shows: whether it is written or inherited depends on the rules we can read.
-    const look = (el) => [st.origBgCss.get(el), st.shownColor.get(el), ...Array.from(st.written.get(el) || []).filter(([p, v]) => !(p === 'color' ? st.shownColor.has(el) : /^(fill|stroke)$/.test(p) && v === st.shownColor.get(el))).map((w) => w.join(':')).sort()].join('|');
     // What an unfinished check found counts on: those elements have their new colors already.
     a.check = { parts, kinds, now, at: 0, max: MOVED_KINDS_MAX * new Set(kinds.values()).size, names: old ? old.names : new Set() };
     return null;
@@ -3507,6 +3505,8 @@
     const all = () => { a.check = null; for (const el of c.parts) a.roots.add(el); };
     const before = now.map(look);
     try {
+    // The color is compared as it shows: whether it is written or inherited depends on the rules we can read.
+    const look = (el) => [st.origBgCss.get(el), st.shownColor.get(el), ...Array.from(st.written.get(el) || []).filter(([p, v]) => !(p === 'color' ? st.shownColor.has(el) : /^(fill|stroke)$/.test(p) && v === st.shownColor.get(el))).map((w) => w.join(':')).sort()].join('|');
       applyToElements(a.doc, a.win, now);
     } catch (e) { all(); return; }
     const moved = now.filter((el, i) => look(el) !== before[i]);
@@ -5596,10 +5596,10 @@
     if (siteFilter && !cls.backdrop && !cls.invert && liftGrayLogo(doc, img, siteFilter, data, w, h)) return 'checked';
     if (textShaped && !cls.invert) {
       // A long wordmark on white paper (museivaticani.va, 438x58).
-      if (r.height < 64 && !cls.backdrop && isFlatWhiteLogo(data, w, h) && recolorIcon(doc, img, img, 0, 0, { clearWhite: true })) return 'recolored';
+      if (r.height < 64 && !cls.backdrop && isFlatWhite(doc, img, data, w, h) && recolorIcon(doc, img, img, 0, 0, { clearWhite: true })) return 'recolored';
       return dimWhiteBoxImage(doc, img, r);
     }
-    if (!cls.backdrop && !cls.invert && isFlatWhiteLogo(data, w, h) && recolorIcon(doc, img, img, 0, 0, { clearWhite: true })) return 'recolored';
+    if (!cls.backdrop && !cls.invert && isFlatWhite(doc, img, data, w, h) && recolorIcon(doc, img, img, 0, 0, { clearWhite: true })) return 'recolored';
     if (cls.backdrop) {
       if (recolorIcon(doc, img, img)) return 'recolored';
       backdropIcon(img);
@@ -5716,7 +5716,7 @@
       if (out === undefined) {
         const o = Color.rgbToOklch({ r, g, b, a: 1 });
         const dull = Math.max(r, g, b) - Math.min(r, g, b) <= RECOLOR_DULL_SPREAD;
-        out = o.l < (dull ? RECOLOR_DULL_L : RECOLOR_DARK_L) ? Color.oklchToRgb({ l: 1 - o.l, c: o.c, h: o.h }) : null;
+        out = o.l < (clearWhite ? PAPER_INK_L : dull ? RECOLOR_DULL_L : RECOLOR_DARK_L) ? Color.oklchToRgb({ l: 1 - o.l, c: o.c, h: o.h }) : null;
         cache.set(key, out);
       }
       if (!out) continue;

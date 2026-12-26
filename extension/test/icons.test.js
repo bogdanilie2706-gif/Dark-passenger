@@ -751,3 +751,13 @@ test('isUnderPanel: which pseudo panels lie under the texts of their box (rosend
   assert.strictEqual(A.isUnderPanel('::after', 'auto'), false);
   assert.strictEqual(A.isUnderPanel('::before', '2'), false);
 });
+
+test('isFlatWhiteLogo and clearWhite: letters may touch the edge of a tight picture; dark brand ink is lifted without its paper (4.194, nordsee.com)', () => {
+  const w = 40, h = 10, d = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) d.set([255, 255, 255, 255], i * 4);
+  for (let y = 0; y < h; y++) for (const x of [2, 3, 8, 9, 14, 15]) d.set([0, 64, 119, 255], (y * w + x) * 4);
+  assert.strictEqual(A.isFlatWhiteLogo(d, w, h), true);
+  A.recolorIconPixels(d, { clearWhite: true });
+  assert.strictEqual(d[3], 0);
+  assert.ok(d[2 * 4 + 2] > 160, 'navy lifted, got ' + d.slice(8, 12));
+});
