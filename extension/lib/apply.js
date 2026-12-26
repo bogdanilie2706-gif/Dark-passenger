@@ -76,6 +76,7 @@
     if (!st) {
       st = {
         effBg: new WeakMap(), // element -> effective (mapped) background context
+        gradText: new WeakSet(), // elements whose letters are painted by a gradient of ours
         written: new WeakMap(), // element -> Map(prop -> value we wrote inline)
         siteInline: new WeakMap(), // element -> Map(prop -> [value, priority] the page had inline there)
         after: new WeakMap(), // element -> its style attribute right after we wrote
@@ -409,7 +410,11 @@
         const targets = vars && sizeVarTargets(a, r.target, vars, allVars);
         if (targets) for (const el of targets) added.add(el);
         else changed.push(r);
-      } else collectFromRecords([r], added);
+      } else {
+        collectFromRecords([r], added);
+        // A title split into words hands its gradient to them: ours would stay behind as a colored block (salrom.ro, 4.201).
+        if (r.type === 'childList' && r.target.isConnected && getState(a.doc).gradText.has(r.target)) added.add(r.target);
+      }
     }
     for (const el of added) a.roots.add(el);
     const now = Date.now();
@@ -1250,7 +1255,7 @@
     // on uffizi.it, 4.170).
     const veiled = (p, pcs, r) => {
       const img = pcs.backgroundImage || '';
-      const veil = img.includes('gradient(') ? gradientAt(img, p.getBoundingClientRect(), r) || weakestStop(img) : null;
+      const veil = img.includes('gradient(') ? veilAt(img, p.getBoundingClientRect(), r) : null;
       if (!veil || !(veil.a > 0.3)) return false;
       const w = st.written.get(p);
       return !!(w && w.has('background-image')) || Color.rgbToOklch(veil).l >= VEIL_LIGHT_L;
@@ -1607,6 +1612,7 @@
             if (hasUrl && (!st.bgPics.has(el) || bgLogoDone.get(el))) { st.bgPics.add(el); st.bgQueue.push(el); }
             const hasGrad = img.includes('gradient(');
             if (hasGrad && isTextClip(cs.backgroundClip)) {
+              st.gradText.add(el);
               // The gradient paints the letters, not a surface (stripe.com's numbers): each stop is a text color.
               const mapped = Color.replaceColors(img, (css) => {
                 const c = Color.parse(css);
@@ -3968,9 +3974,12 @@
     }
     const w = b.right - b.left, h = b.bottom - b.top;
     if (![0, 90, 180, 270].includes(deg) || !(w > 0 && h > 0) || parts.length < 2) return null;
-    const len = deg % 180 ? w : h;
     const x = ((r.left + r.right) / 2 - b.left) / w, y = ((r.top + r.bottom) / 2 - b.top) / h;
-    const at = Math.max(0, Math.min(1, deg === 0 ? 1 - y : deg === 90 ? x : deg === 180 ? y : 1 - x));
+    return stopAt(parts, deg % 180 ? w : h, Math.max(0, Math.min(1, deg === 0 ? 1 - y : deg === 90 ? x : deg === 180 ? y : 1 - x)));
+  }
+
+  /** Pure: the color `at` (0-1) of the way along a gradient of length `len` px, from its color stops as CSS texts; null when one can't be read. */
+  function stopAt(parts, len, at) {
     const stops = [];
     for (const part of parts) {
       const q = /^(.*?\)|\S+)((?:\s+-?[\d.]+(?:%|px))*)$/.exec(part);
@@ -3997,6 +4006,36 @@
     const a = p.c.a + (n.c.a - p.c.a) * t;
     const mix = (k) => (a > 0 ? (p.c[k] * p.c.a * (1 - t) + n.c[k] * n.c.a * t) / a : n.c[k]); // premultiplied, like the browser
     return { r: mix('r'), g: mix('g'), b: mix('b'), a };
+  }
+
+  /** Pure (4.201): gradientAt for a round gradient with sizes in % or px, or closest-side ("80% 90% at 0px 100%"). Null for other kinds. */
+  function radialAt(img, b, r) {
+    const m = /^radial-gradient\((.*)\)$/.exec(String(img || '').trim());
+    if (!m) return null;
+    const parts = splitTop(m[1], (ch) => ch === ',').map((x) => x.trim());
+    const w = b.right - b.left, h = b.bottom - b.top;
+    if (!(w > 0 && h > 0) || parts.length < 3) return null; // without a first part: farthest-corner, not handled
+    const q = /^(?:ellipse\s+)?(closest-side|-?[\d.]+(?:%|px)\s+-?[\d.]+(?:%|px))(?:\s+at\s+(-?[\d.]+(?:%|px))\s+(-?[\d.]+(?:%|px)))?$/.exec(parts.shift());
+    if (!q) return null;
+    const px = (v, size) => (v.endsWith('%') ? parseFloat(v) / 100 * size : parseFloat(v));
+    const cx = px(q[2] || '50%', w), cy = px(q[3] || '50%', h);
+    const size = q[1].split(/\s+/);
+    const rx = size.length > 1 ? px(size[0], w) : Math.min(cx, w - cx), ry = size.length > 1 ? px(size[1], h) : Math.min(cy, h - cy);
+    if (!(rx > 0 && ry > 0)) return null;
+    const x = (r.left + r.right) / 2 - b.left, y = (r.top + r.bottom) / 2 - b.top;
+    return stopAt(parts, rx, Math.min(1, Math.hypot((x - cx) / rx, (y - cy) / ry)));
+  }
+
+  /**
+   * Pure: what a background made of gradients lays over the middle of `r`: the color of its strongest layer there with the
+   * strength of all of them together, or null. salrom.ro: one round and two straight veils on a photo (4.201). Unit-tested.
+   */
+  function veilAt(img, b, r) {
+    const layers = splitTop(String(img || '').trim(), (ch) => ch === ',').map((x) => x.trim()).filter((x) => x.includes('gradient('))
+      .map((x) => gradientAt(x, b, r) || radialAt(x, b, r) || weakestStop(x)).filter(Boolean);
+    if (!layers.length) return null;
+    const top = layers.reduce((x, y) => (y.a > x.a ? y : x));
+    return { r: top.r, g: top.g, b: top.b, a: 1 - layers.reduce((left, c) => left * (1 - c.a), 1) };
   }
 
   /** Pure: the most see-through color of one gradient of another kind (radial, slanted): it is at least that strong everywhere. */
@@ -4977,7 +5016,14 @@
     }
     let s = el.previousElementSibling;
     for (let n = 0; s && n < 3; n++, s = s.previousElementSibling) {
-      if (s.childElementCount || (s.textContent || '').trim()) continue;
+      if ((s.textContent || '').trim()) continue;
+      if (s.childElementCount) { // a box of layers without text (salrom.ro's veils and glints, which fade in after the title, 4.201)
+        if (veiled && Array.from(s.children).slice(0, 8).some((p) => {
+          const ps = win.getComputedStyle(p);
+          return ps.mixBlendMode === 'normal' && veiled(p, ps, r) && under(p.getBoundingClientRect());
+        })) return true;
+        continue;
+      }
       const cs = win.getComputedStyle(s);
       const c = Color.parse(cs.backgroundColor);
       if ((!c || c.a <= 0.3) && !(veiled && veiled(s, cs, r))) continue;
@@ -7348,7 +7394,7 @@
   }
 
   const api = {
-    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isInkDot, isSmallDot, isFlake, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };

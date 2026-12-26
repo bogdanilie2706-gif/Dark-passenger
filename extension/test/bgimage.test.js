@@ -188,3 +188,18 @@ test('isFlake: small white dots that move are snow and stay white (4.200, nemira
   assert.ok(!isFlake({ ...cs, borderTopLeftRadius: '0px' }, white));
   assert.ok(!isFlake(cs, { r: 0, g: 80, b: 200, a: 1 }));
 });
+
+test('veilAt: round and stacked veils are measured under the text (4.201, salrom.ro)', () => {
+  const { veilAt, radialAt } = require('../lib/apply.js');
+  const b = { left: 0, top: 0, right: 1000, bottom: 500 };
+  const at = (x, y) => ({ left: x - 10, right: x + 10, top: y - 5, bottom: y + 5 });
+  const round = 'radial-gradient(80% 100% at 0px 100%, rgba(255, 255, 255, 1) 0%, rgba(255, 255, 255, 0) 100%)';
+  assert.ok(radialAt(round, b, at(10, 495)).a > 0.95);
+  assert.ok(Math.abs(radialAt(round, b, at(400, 500)).a - 0.5) < 0.01);
+  assert.strictEqual(radialAt(round, b, at(990, 10)).a, 0);
+  assert.strictEqual(radialAt('radial-gradient(circle farthest-side at 50% 50%, red, blue)', b, at(10, 10)), null);
+  const straight = 'linear-gradient(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.5))';
+  assert.ok(Math.abs(veilAt(round + ', ' + straight, b, at(400, 500)).a - 0.75) < 0.01); // both together
+  assert.ok(Math.abs(veilAt(straight, b, at(400, 500)).a - 0.5) < 0.01);
+  assert.strictEqual(veilAt('url("a.png")', b, at(1, 1)), null);
+});
