@@ -1403,6 +1403,7 @@
           const writes = [];
           let onHighlight = false;
           let iconBar = false; // this box is a stroke of an icon: not a surface for what is in it (4.92)
+          let inkDot = false;
 
           const bg = Color.parse(bgCss);
           let pseudoFace = null; // the solid ::before/::after under the label of a button with no color of its own
@@ -1503,7 +1504,9 @@
             // A label nobody can see, written at a size of 0, is no text (the middle line of lmu.de's menu icon, 4.168).
             if (el !== html && el !== body && !el.firstElementChild && (!(el.textContent || '').trim() || parseFloat(cs.fontSize) < 1)) {
               const r = el.getBoundingClientRect();
-              if (r.width > 0 && r.height > 0 && Math.min(r.width, r.height) <= 4) {
+              if (isInkDot(r.width, r.height, cs.borderTopLeftRadius, bg, Color.parse(cs.color))) {
+                iconBar = inkDot = true;
+              } else if (r.width > 0 && r.height > 0 && Math.min(r.width, r.height) <= 4) {
                 const mp0 = Color.parse(m.css);
                 const line = mp0 && lineGray(mp0);
                 // A short dark bar on a light surface is a stroke of an icon (mediafax.ro's menu
@@ -1535,7 +1538,8 @@
                 }
               }
             }
-            if (!m.same) {
+            if (inkDot) writes.push(['background-color', 'currentcolor']); // whatever its text color becomes, also white kept on a photo
+            else if (!m.same) {
               // On the light page an opaque body color on a transparent html goes to the canvas and
               // body's own box paints nothing, so pictures put behind it with a negative z-index
               // show (worldbank.org hero, 4.88). html gets the mapped color (below); body stays
@@ -4195,6 +4199,12 @@
    */
   function isPaleBar(w, h, color, under) {
     return !!under && isIconBar(w, h, color, { r: 0, g: 0, b: 0, a: 1 }, 12) && Color.rgbToOklch(under).l > 0.9 && Color.contrast(color, under) < 1.15;
+  }
+  /** Pure: a small round dot in the text's own color, like the three dots of a menu button (zoo.ch, 4.189): a glyph. Unit-tested. */
+  function isInkDot(w, h, radius, color, ink) {
+    if (!(w >= 2 && h >= 2 && w <= 8 && h <= 8) || Math.abs(w - h) > 1 || !color || !ink || color.a < 0.5) return false;
+    if (!(/%/.test(radius) ? parseFloat(radius) >= 50 : parseFloat(radius) >= w / 2)) return false;
+    return color.r === ink.r && color.g === ink.g && color.b === ink.b;
   }
   /** Is there a second line of the same size and color beside it, straight above or below? */
   function hasTwinBar(el, r, css, win, st) {
@@ -7249,7 +7259,7 @@
   }
 
   const api = {
-    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isInkDot, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };

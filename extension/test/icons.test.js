@@ -761,3 +761,12 @@ test('isFlatWhiteLogo and clearWhite: letters may touch the edge of a tight pict
   assert.strictEqual(d[3], 0);
   assert.ok(d[2 * 4 + 2] > 160, 'navy lifted, got ' + d.slice(8, 12));
 });
+
+test('isInkDot: a small round dot in the text color is a glyph, a dot of another color or a bigger disc is not (4.189, zoo.ch)', () => {
+  const white = { r: 255, g: 255, b: 255, a: 1 };
+  assert.strictEqual(A.isInkDot(4, 4, '9999px', white, white), true);
+  assert.strictEqual(A.isInkDot(4, 4, '50%', white, white), true);
+  assert.strictEqual(A.isInkDot(4, 4, '0px', white, white), false);
+  assert.strictEqual(A.isInkDot(4, 4, '50%', { r: 230, g: 0, b: 0, a: 1 }, white), false);
+  assert.strictEqual(A.isInkDot(16, 16, '50%', white, white), false);
+});
