@@ -115,8 +115,32 @@
 
   // Blanket in the cached page color (saved by rememberPageBg on an earlier themed visit).
   function tintBlanket(entry) {
+    if (entry && entry.mapping) blanketColor(entry.pageBg);
+  }
+
+  function blanketColor(bg) {
     const el = document.getElementById(STYLE_ID);
-    if (el && entry && entry.mapping && DPColor.safeCssColor(entry.pageBg) && RGB_RE.test(entry.pageBg)) el.textContent = earlyCss(entry.pageBg);
+    if (el && DPColor.safeCssColor(bg) && RGB_RE.test(bg)) el.textContent = earlyCss(bg);
+  }
+
+  // What the theme is learned from, read while our styles are off; also the site's own page color: the canvas shows
+  // body's, else html's, else white (null when it is see-through: then what is seen is a mix).
+  let pageLight = null;
+  function readForLearning() {
+    const rows = DPTheme.collectRows(document, window);
+    learnedHeight = document.documentElement.scrollHeight;
+    pageLight = [document.body, document.documentElement].map((el) => el && DPTheme.parseColor(getComputedStyle(el).backgroundColor)).find((c) => c && c[3] > 0) || [255, 255, 255, 1];
+    if (pageLight[3] < 1) pageLight = null;
+    return rows;
+  }
+
+  // Just learned (4.192): the cover takes the page's new color at once, not when the page is themed
+  // (tailwindcss.com: gray for 2 more seconds, then navy).
+  function tintLearned(entry) {
+    if (!pageLight || document.documentElement.hasAttribute(SETTLED_ATTR)) return;
+    const c = currentMapFn(entry)('bg', { r: pageLight[0], g: pageLight[1], b: pageLight[2], a: 1 }, {});
+    const rgb = [c.r, c.g, c.b].map(Math.round);
+    if (Math.max(...rgb) < 128) blanketColor('rgb(' + rgb.join(', ') + ')');
   }
 
   function rememberPageBg() {
@@ -226,8 +250,7 @@
     if (!rows.length) DPApply.withoutTransitions(document, window, () => {
       try {
         DPApply.withOriginalLook(document, () => {
-          rows = DPTheme.collectRows(document, window);
-          learnedHeight = document.documentElement.scrollHeight;
+          rows = readForLearning();
         });
       } catch (e) {
         rows = [];
@@ -246,6 +269,7 @@
         if (themeEnabled() && !DPApply.isObserving()) runBaseline();
         return;
       }
+      if (!again && themeEnabled()) tintLearned({ ...lastEntry, mapping: res.mapping }); // saving it takes 0.3-1.4 s more
       const shown = again && lastEntry ? lastEntry.mapping : null;
       const moved = DPTheme.movedColors(shown, res.mapping);
       const { entry, next } = await DPStorage.updateSite(area, host, Date.now(),
@@ -378,8 +402,7 @@
           judge();
           if (verdict.skip) return;
           try {
-            rows = DPTheme.collectRows(document, window);
-            learnedHeight = document.documentElement.scrollHeight;
+            rows = readForLearning();
           } catch (e) { rows = null; }
         });
       } else judge();
@@ -691,7 +714,7 @@
         return;
       }
       const tweakKey = (e) => JSON.stringify((e && e.manualTweaks) || {});
-      if (newE && tweakKey(oldE) !== tweakKey(newE) && themeEnabled()) reapply(newE);
+      if (newE && tweakKey(lastEntry || oldE) !== tweakKey(newE) && themeEnabled()) reapply(newE); // not for tweaks already in use
       const was = oldE ? oldE.enabled : undefined;
       const now = newE ? newE.enabled : undefined;
       const wasNative = oldE ? oldE.native === true : false;
