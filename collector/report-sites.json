@@ -134,8 +134,36 @@
       "label": "Train tickets (field names over the photo stayed black) · no dark theme"
     },
     {
-      "url": "https://getbootstrap.com/docs/5.0/forms/checks-radios/",
-      "label": "Form controls (click the switches and boxes: they now change color) · no dark theme"
+      "url": "https://www.visithungary.com/",
+      "label": "Travel guide (video hero, big photos; white titles turned black on later visits) · no dark theme"
+    },
+    {
+      "url": "https://www.kitchenaid.com/",
+      "label": "Kitchen appliances (many product photos, dark hero) · no dark theme"
+    },
+    {
+      "url": "https://www.humanitas.ro/",
+      "label": "Romanian publisher (book covers, serif titles) · no dark theme"
+    },
+    {
+      "url": "https://www.fieldmuseum.org/",
+      "label": "Museum (photos, cards; titles stayed dark on dark) · no dark theme"
+    },
+    {
+      "url": "https://www.zoo.ch/en",
+      "label": "Zoo (animal photos, round menu button) · no dark theme"
+    },
+    {
+      "url": "https://www.salrom.ro/",
+      "label": "Romanian salt mines (title on a photo, map) · no dark theme"
+    },
+    {
+      "url": "https://www.france.fr/en/",
+      "label": "Travel guide (full-width photos, cards) · no dark theme"
+    },
+    {
+      "url": "https://www.nemira.ro/",
+      "label": "Bookshop (book covers, red banner, falling snow) · no dark theme"
     }
   ],
   "ownDark": [
