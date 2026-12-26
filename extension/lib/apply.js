@@ -21,7 +21,7 @@
   // element names the rules it needs in data-dp-id and has the colors inline, in custom properties.
   // One rule per element made every pass rewrite the sheet, and that restyles the whole page (notion.com:
   // ~400 ms per pass on a slow CPU, 4.111).
-  const PSEUDO_PROPS = ['background-color', 'background-image', 'color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'background-size', 'background-position', 'content'];
+  const PSEUDO_PROPS = ['background-color', 'background-image', 'color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'background-size', 'background-position', 'content', 'filter'];
   const pseudoToken = (pseudo, prop) => pseudo[2] + PSEUDO_PROPS.indexOf(prop); // '::before', 'color' -> 'b2'
   // NOT_ID: the weight of an id, so a page's own `.icon-x::before{color:... !important}` loses (lenovo.com, 4.140).
   const NOT_ID = '#dark-passenger-none';
@@ -756,13 +756,50 @@
   // color is OUR mapped value; mapping it again drifts (task 4.6). In that case the element
   // inherits, so its original is the parent's recorded original. In a full pass parents are
   // restored first, so the parent's current color equals its recorded one and nothing changes.
-  function originalTextColor(st, win, pEl, css) {
+  // Pure white is also what many sites write themselves (visithungary.com: white titles in a page of black text that we
+  // had turned white; they were taken for black and stayed black on the photos, 4.195): there `own(css)` decides.
+  function originalTextColor(st, win, pEl, css, own) {
     if (!pEl) return css;
     const rec = st.textColor.get(pEl);
     if (rec === undefined || rec === css) return css;
     // The parent's current color differs from its recorded original only because of our styles
     // (its own or inherited from further up); a child showing exactly that color inherits it.
-    return win.getComputedStyle(pEl).color === css ? rec : css;
+    if (win.getComputedStyle(pEl).color !== css) return css;
+    return own && css === 'rgb(255, 255, 255)' && rec !== css && own(css) ? css : rec;
+  }
+  /**
+   * The elements that keep the color `css` when their parents get another one, so it is their own. All in one go: each
+   * change restyles the page (one by one: 2 s for 393 texts). Every second level of the tree at a time, or a changed parent
+   * would be read as a child. Only while transitions are off and observers paused.
+   */
+  function ownColored(win, idx, elements, css) {
+    const own = new Set();
+    const levels = [[], []];
+    const depth = new Map();
+    const depthOf = (e) => {
+      if (!e) return 0;
+      if (!depth.has(e)) depth.set(e, depthOf(e.parentElement) + 1);
+      return depth.get(e);
+    };
+    for (const el of elements) {
+      const p = el.isConnected && el.parentElement;
+      if (!p || !p.style || win.getComputedStyle(el).color !== css || colorOnlyInherited(idx, el)) continue;
+      if (win.getComputedStyle(p).color === css) levels[depthOf(el) % 2].push(el);
+    }
+    for (const level of levels) {
+      const was = new Map();
+      for (const el of level) {
+        const { style } = el.parentElement;
+        if (!was.has(style)) was.set(style, [style.getPropertyValue('color'), style.getPropertyPriority('color')]);
+      }
+      for (const style of was.keys()) style.setProperty('color', 'rgb(1, 2, 3)', 'important');
+      for (const el of level) if (win.getComputedStyle(el).color === css && win.getComputedStyle(el.parentElement).color !== css) own.add(el);
+      for (const [style, [color, prio]] of was) {
+        if (color) style.setProperty('color', color, prio);
+        else style.removeProperty('color');
+      }
+    }
+    return own;
   }
 
   // Effective background for `el`'s parent: nearest ancestor with a cached value, else
@@ -1359,6 +1396,7 @@
       const pIdx = pseudoIndexFor(doc); // 4.104: skip ::before/::after reads where no rule makes one
       const cIdx = colorRuleIndexFor(doc); // 4.104: no color write on elements that only inherit it
       const notSkipped = new Set();
+      let ownWhite = null; // read when first needed (4.195)
       try {
         const loose = templatePaint(elements, win);
         for (const el of elements) {
@@ -1688,7 +1726,7 @@
           // Long paragraph text gets a higher contrast target (owner decision Q6); children that
           // inherit the color inherit the flag, so a paragraph is never two-toned.
           const pEl = parentOf(el);
-          const colorCss = originalTextColor(st, win, pEl, cs.color);
+          const colorCss = originalTextColor(st, win, pEl, cs.color, (css) => (ownWhite || (ownWhite = ownColored(win, cIdx, elements, css))).has(el));
           const inherits = pEl && st.textColor.get(pEl) === colorCss;
           const isBody = isBodyText(el, cs) || (inherits && st.bodyText.get(pEl) === true) || isInlineBodyLink(el, cs, !!pEl && st.bodyText.get(pEl) === true);
           st.textColor.set(el, colorCss);
@@ -1913,7 +1951,10 @@
               if (mapped !== pimg) decls.push(['background-image', mapped]);
             } else if (pimg && pimg.startsWith('url(') && pctx && Color.rgbToOklch(pctx).l < 0.5) {
               const inline = /^url\(["']?data:image\/svg/i.test(pimg);
-              const light = inline && !followsCheckbox(el) &&
+              // The site turns its white icon black for the light page (uu.se's header, 4.196).
+              const unflip = inline && /^invert\((?:1|100%)\)$/.test(ps.filter);
+              if (unflip && !followsCheckbox(el) && inlineIcons(pimg, ps, { w: parseFloat(ps.width), h: parseFloat(ps.height) }, pctx) && isLightInlineSvg(pimg)) decls.push(['filter', 'none']);
+              const light = inline && !unflip && !followsCheckbox(el) &&
                 inlineIcons(pimg, ps, { w: parseFloat(ps.width), h: parseFloat(ps.height), logo: isLogoNamed(el) }, pctx, (css, c) => mapCached('text', css, c, pctx).css);
               if (light) decls.push(['background-image', light]);
               const copy = !inline && pseudoPicture(doc, st, el, ps);
@@ -2034,7 +2075,7 @@
       const pseudoIds = new Map(); // element -> its data-dp-id
       for (const [el, pseudo, decls] of pseudoJobs) {
         // Every value is validated before it becomes CSS text; a bad one drops the pseudo's colors (6.9).
-        if (!decls.length || !decls.every(([p, v]) => (/^(?:content|background-(?:image|size|position))$/.test(p) ? Color.safeCssValue(v) : Color.safeCssColor(v)) !== null)) continue;
+        if (!decls.length || !decls.every(([p, v]) => (p === 'filter' ? v === 'none' || null : /^(?:content|background-(?:image|size|position))$/.test(p) ? Color.safeCssValue(v) : Color.safeCssColor(v)) !== null)) continue;
         let w = jobOf.get(el);
         if (!w) { w = []; jobs.push([el, w, false]); jobOf.set(el, w); }
         for (const [p, v] of decls) {
@@ -7045,6 +7086,22 @@
     }
     return changed ? out : null;
   }
+  /** Pure: is the one picture of this background-image an SVG written in it whose paints are all light? */
+  function isLightInlineSvg(value) {
+    const m = /^url\((?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\)$/.exec(String(value));
+    const text = m && inlineSvgText(String(m[1] === undefined ? m[2] : m[1]).replace(/\\(.)/g, '$1'));
+    if (!text || /<(image|foreignObject|script)\b/i.test(text)) return false;
+    let n = 0;
+    let light = true;
+    text.replace(PAINT_RE, (all, head, css) => {
+      const c = Color.parse(PAINT_NAMES[css.toLowerCase()] || css);
+      if (!c || c.a === 0) return all;
+      n++;
+      if (Color.rgbToOklch(c).l < 0.85) light = false;
+      return all;
+    });
+    return n > 0 && light;
+  }
   /**
    * The background-image value with the small dark icons written in it as data: URLs made light (Bootstrap's select
    * arrow and close button, bayer.com's cookie box), or null. No loading: the picture's source is in the value.
@@ -7268,7 +7325,7 @@
 
   const api = {
     addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isInkDot, isSmallDot, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    glyphOnSvgShape, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 

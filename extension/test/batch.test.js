@@ -51,6 +51,30 @@ test('originalTextColor: a child showing the parent recolor reads the parent ori
   assert.strictEqual(A.originalTextColor(st, win, null, 'rgb(57, 140, 225)'), 'rgb(57, 140, 225)');
 });
 
+test('ownColored: a white of its own in a parent we turned white is not the parent original (4.195)', () => {
+  const WHITE = 'rgb(255, 255, 255)';
+  const box = (parentElement, sheet, color = '') => {
+    const inline = { color };
+    return { parentElement, sheet, inline, isConnected: true, style: {
+      getPropertyValue: () => inline.color, getPropertyPriority: () => 'important',
+      setProperty: (n, v) => { inline.color = v; }, removeProperty: () => { inline.color = ''; },
+    } };
+  };
+  const shown = (e) => e.inline.color || e.sheet || (e.parentElement ? shown(e.parentElement) : 'rgb(0, 0, 0)');
+  const win = { getComputedStyle: (e) => ({ color: shown(e) }) };
+  const body = box(null, '', WHITE); // black text that we turned white
+  const title = box(body, WHITE);
+  const word = box(title, '');
+  const strong = box(word, WHITE);
+  const plain = box(body, '');
+  const own = A.ownColored(win, null, [title, word, strong, plain], WHITE);
+  assert.deepStrictEqual([title, word, strong, plain].map((e) => own.has(e)), [true, false, true, false]);
+  assert.deepStrictEqual([body, title, word].map((e) => e.inline.color), [WHITE, '', '']); // put back
+  const st = { textColor: new WeakMap([[body, 'rgb(0, 0, 0)']]) };
+  const read = (el) => A.originalTextColor(st, win, body, WHITE, () => own.has(el));
+  assert.deepStrictEqual([read(title), read(plain)], [WHITE, 'rgb(0, 0, 0)']);
+});
+
 test('prioritize: mutation subtrees go first, then a whole-page re-read before the old carry (4.17, 4.86)', () => {
   const A2 = require('../lib/apply.js');
   const html = { id: 'html' };

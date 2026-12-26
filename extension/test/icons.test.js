@@ -777,3 +777,11 @@ test('isSmallDot: the dots and the pill of a slider, not a bar or a square (4.19
   assert.strictEqual(A.isSmallDot(8, 8, '0px'), false);
   assert.strictEqual(A.isSmallDot(200, 8, '99px'), false);
 });
+
+test('isLightInlineSvg: only a picture whose paints are all light (4.196)', () => {
+  const url = (body) => 'url("data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg">' + body + '</svg>').toString('base64') + '")';
+  assert.strictEqual(A.isLightInlineSvg(url('<style>.a{fill:#FFFFFF;}.b{fill:none;}</style><path class="a"/><path class="b"/>')), true);
+  assert.strictEqual(A.isLightInlineSvg(url('<path fill="#fff"/><path fill="#222"/>')), false);
+  assert.strictEqual(A.isLightInlineSvg(url('<path d="M0 0"/>')), false); // black by default
+  assert.strictEqual(A.isLightInlineSvg('url("https://x.org/a.svg")'), false);
+});
