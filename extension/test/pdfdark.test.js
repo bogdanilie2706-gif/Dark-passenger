@@ -352,3 +352,13 @@ test('isPaleBackdrop: a faded photo under text, not a photo with a caption or a 
   assert.equal(D.isPaleBackdrop(dark, w, h, box, lines), false);
   assert.equal(D.isPaleBackdrop(pale, w, h, [0, 0, 40, 40], [[0, 0, 40, 40]]), false);
 });
+
+test('dark letters on a pale box that is dark now turn light (7.41, wmza-framework)', () => {
+  const w = 200; const h = 100; const data = new Uint8ClampedArray(w * h * 4).fill(255);
+  const put = (x, y, c) => { const i = (y * w + x) * 4; data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; };
+  for (let y = 20; y < 80; y++) for (let x = 20; x < 180; x++) put(x, y, [194, 224, 209]);
+  for (let y = 40; y < 56; y++) put(100, y, [20, 20, 20]);
+  D.darkenPixels(data, w, h);
+  const at = (x, y) => [...data.slice((y * w + x) * 4, (y * w + x) * 4 + 3)];
+  assert.ok(at(100, 48)[0] > at(60, 48)[0] + 60, `${at(100, 48)} on ${at(60, 48)}`);
+});

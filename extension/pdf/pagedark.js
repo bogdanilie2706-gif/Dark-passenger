@@ -6,6 +6,7 @@ const SHADING_MIN_AREA = 0.05; // of the page
 export const SHADING_DARK_L = 0.45; // mean OKLab L below this: the panel is already dark
 const BAND_WIDTH = 0.95; // of the page: a dark band from edge to edge (a footer) is kept whatever its height (7.36)
 const BAND_MIN_HEIGHT = 0.02;
+const BAND_DARK_SHARE = 0.7; // a band holds a line of text and a logo, which take more of it (7.41)
 const FILL_DARK_SHARE = 0.85; // a flat fill is kept when this share of it is darker than SHADING_DARK_L
 const LAYER_MIN = 8; // px: smaller pictures are left alone
 
@@ -102,7 +103,7 @@ export async function darkenPage({ data, w, h, images, shadings, fills, whites, 
     const band = r[2] - r[0] >= BAND_WIDTH * w && r[3] - r[1] >= BAND_MIN_HEIGHT * h;
     if (area < SHADING_MIN_AREA * pageArea && !band) continue;
     if (skip.some((s) => s[0] <= r[0] && s[1] <= r[1] && s[2] >= r[2] && s[3] >= r[3])) continue;
-    if (DPPdfDark.darkShare(data, w, h, r, SHADING_DARK_L) < FILL_DARK_SHARE) continue;
+    if (DPPdfDark.darkShare(data, w, h, r, SHADING_DARK_L) < (band ? BAND_DARK_SHARE : FILL_DARK_SHARE)) continue;
     const lab = DPPdfDark.meanLab(data, w, h, r);
     if (lab && area >= SHADING_MIN_AREA * pageArea) { for (let i = 0; i < 3; i++) tone[i] += lab[i] * area; toneW += area; }
     skip.push(r);

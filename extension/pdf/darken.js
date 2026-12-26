@@ -1214,7 +1214,9 @@
     // shapes only (7.30). Light ink is readable there: these shapes carry white letters.
     if (lit) for (const list of inside) light(list);
   }
-  const isDarkNow = (c) => rgbToOklab(c[0], c[1], c[2])[0] < 0.5;
+  // From here down light letters read better than the designed dark ones (contrast is equal at about 0.55).
+  const DARK_NOW_L = 0.55;
+  const isDarkNow = (c) => rgbToOklab(c[0], c[1], c[2])[0] < DARK_NOW_L;
 
   /**
    * The paper tone of a page whose design has dark panels or dark slides: their hue, never lighter
