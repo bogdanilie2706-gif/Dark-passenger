@@ -112,12 +112,16 @@ test('the sideways-repeated light skin of a button with a dark label is dropped 
 
 test('lightTextIn: the heading decides, by its color before we wrote ours (zotero.org hero)', () => {
   const { lightTextIn } = require('../lib/apply.js');
-  const h = { color: 'rgb(255, 255, 255)' };
-  const box = { color: 'rgb(0, 0, 0)', querySelector: () => h };
+  const text = [{ nodeType: 3, textContent: 'Admitere' }];
+  const h = { color: 'rgb(255, 255, 255)', childNodes: text };
+  const box = (...all) => ({ color: 'rgb(0, 0, 0)', querySelectorAll: () => all });
   const win = { getComputedStyle: (e) => ({ color: e.color }) };
-  assert.strictEqual(lightTextIn(box, win), true);
-  assert.strictEqual(lightTextIn(box, win, new Map([[h, 'rgb(20, 20, 20)']])), false);
-  assert.strictEqual(lightTextIn({ color: 'rgb(0, 0, 0)', querySelector: () => null }, win), false);
+  assert.strictEqual(lightTextIn(box(h), win), true);
+  assert.strictEqual(lightTextIn(box(h), win, new Map([[h, 'rgb(20, 20, 20)']])), false);
+  assert.strictEqual(lightTextIn(box(), win), false);
+  // A black <p> that only wraps the white title says nothing (ucv.ro, 4.199).
+  assert.strictEqual(lightTextIn(box({ color: 'rgb(0, 0, 0)', childNodes: [h] }, h), win), true);
+  assert.strictEqual(lightTextIn(box({ color: 'rgb(0, 0, 0)', childNodes: text }, h), win), false);
 });
 
 test('gradientAt: a see-through gradient at the height of the text (4.166, polimi.it)', () => {

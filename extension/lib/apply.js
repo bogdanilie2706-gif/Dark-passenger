@@ -1671,7 +1671,9 @@
               // light page (debian.org's wave logo on its dark-blue banner), the picture was made
               // for a dark ground: it stays, like the surface under it.
               // The same on a dark color of its own under light text (zotero.org's hero with its colored icons).
-              if (remove && !isRoot && (!bg || bg.a === 0 ? Color.luminance(originalParentBg(st, win, el)) < DARK_GROUND_LUM
+              // White titles over a light page can only be read on the picture: it is their dark ground (ucv.ro's
+              // slider, a photo with a blue panel, 4.199). Its pixels are still looked at below.
+              if (remove && !isRoot && (!bg || bg.a === 0 ? Color.luminance(originalParentBg(st, win, el)) < DARK_GROUND_LUM || lightTextIn(el, win, st.textColor)
                 : bg.a > 0.9 && Color.luminance(bg) < DARK_GROUND_LUM && lightTextIn(el, win, st.textColor))) remove = false;
               // 4.101: a wide picture whose text all sits on boxes of their own (inkscape.org's hero
               // slides: a caption chip and link cards) is an illustration, not a texture behind text.
@@ -4098,7 +4100,9 @@
 
   /** Is the text of this box light on the light page: its first heading or paragraph, else the box itself? */
   function lightTextIn(el, win, known) { // known: colors recorded before we wrote ours
-    const t = el.querySelector('h1, h2, h3, p') || el;
+    // One with letters of its own: ucv.ro wraps its white title in a black <p> (4.199).
+    const all = Array.from(el.querySelectorAll('h1, h2, h3, p')).slice(0, 12);
+    const t = all.find((p) => hasOwnText(p)) || all[0] || el;
     const c = Color.parse((known && known.get(t)) || win.getComputedStyle(t).color);
     return !!c && Color.luminance(c) > 0.5;
   }
