@@ -770,3 +770,10 @@ test('isInkDot: a small round dot in the text color is a glyph, a dot of another
   assert.strictEqual(A.isInkDot(4, 4, '50%', { r: 230, g: 0, b: 0, a: 1 }, white), false);
   assert.strictEqual(A.isInkDot(16, 16, '50%', white, white), false);
 });
+
+test('isSmallDot: the dots and the pill of a slider, not a bar or a square (4.190, italiarail.com)', () => {
+  assert.strictEqual(A.isSmallDot(16, 8, '99px'), true);
+  assert.strictEqual(A.isSmallDot(8, 8, '50%'), true);
+  assert.strictEqual(A.isSmallDot(8, 8, '0px'), false);
+  assert.strictEqual(A.isSmallDot(200, 8, '99px'), false);
+});
