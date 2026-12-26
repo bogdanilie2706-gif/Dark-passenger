@@ -36,7 +36,7 @@
       bypass.delete(details.url);
       return null;
     }
-    return viewer + '?file=' + encodeURIComponent(details.url);
+    return viewer + '?src=' + encodeURIComponent(details.url);
   }
 
   /**

@@ -1,0 +1,23 @@
+{
+ "cs": "vendor/web/locale/cs/viewer.ftl",
+ "de": "vendor/web/locale/de/viewer.ftl",
+ "en-us": "vendor/web/locale/en-US/viewer.ftl",
+ "es-es": "vendor/web/locale/es-ES/viewer.ftl",
+ "fr": "vendor/web/locale/fr/viewer.ftl",
+ "hu": "vendor/web/locale/hu/viewer.ftl",
+ "it": "vendor/web/locale/it/viewer.ftl",
+ "ja": "vendor/web/locale/ja/viewer.ftl",
+ "nl": "vendor/web/locale/nl/viewer.ftl",
+ "pl": "vendor/web/locale/pl/viewer.ftl",
+ "pt-br": "vendor/web/locale/pt-BR/viewer.ftl",
+ "pt-pt": "vendor/web/locale/pt-PT/viewer.ftl",
+ "ro": "vendor/web/locale/ro/viewer.ftl",
+ "ru": "vendor/web/locale/ru/viewer.ftl",
+ "tr": "vendor/web/locale/tr/viewer.ftl",
+ "uk": "vendor/web/locale/uk/viewer.ftl",
+ "zh-cn": "vendor/web/locale/zh-CN/viewer.ftl",
+ "es": "vendor/web/locale/es-ES/viewer.ftl",
+ "pt": "vendor/web/locale/pt-PT/viewer.ftl",
+ "zh": "vendor/web/locale/zh-CN/viewer.ftl",
+ "en": "vendor/web/locale/en-US/viewer.ftl"
+}

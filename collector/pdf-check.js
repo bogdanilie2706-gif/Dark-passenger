@@ -3,9 +3,10 @@
 // --report-only: only the report shots below, no checks. --only id,id: just these shots.
 // --report: also write original/dark page shots of the test PDFs for the owner report (7.6),
 //   one folder per PDF in out/report (pdf-<name>/light.png, dp.png, meta.json), read by report.js.
-// Serves out/pdfs (make-test-pdfs.mjs) on 127.0.0.1, opens pdf/viewer.html?file=..., checks that
-// every test PDF renders, page navigation (button + keyboard) and zoom work, and saves screenshots
-// to out/pdf-viewer/<name>-p<page>.png.
+// Serves out/pdfs (make-test-pdfs.mjs) on 127.0.0.1, opens pdf/viewer.html?src=..., checks that
+// every test PDF renders, scrolling, zoom, search, links, saving and printing work, that no light page
+// is ever shown, and saves screenshots to out/pdf-viewer/<name>-p<page>.png.
+// Zoom 75% is used for pixel checks: there one PDF point is one CSS pixel.
 import http from 'node:http';
 import { access, mkdir, readFile, writeFile, cp, mkdtemp, rm, readdir } from 'node:fs/promises';
 import os from 'node:os';
@@ -54,6 +55,10 @@ export async function testCopy(extDir) {
   const mf = JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf8'));
   mf.web_accessible_resources = [{ resources: ['pdf/*'], matches: ['http://127.0.0.1/*'] }];
   await writeFile(path.join(dir, 'manifest.json'), JSON.stringify(mf, null, 2));
+  // PDF.js keeps the browser's print() when it loads: a check can only listen from before that, and a
+  // real print dialog would block the browser.
+  const viewer = path.join(dir, 'pdf', 'viewer.js');
+  await writeFile(viewer, `${await readFile(viewer, 'utf8')}\nwindow.print = () => window.dpPrint?.();\n`).catch(() => {});
   return dir;
 }
 
@@ -62,6 +67,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function bounded(p, ms = 10000) {
   return Promise.race([p, sleep(ms).then(() => { throw new Error(`page call timed out after ${ms} ms`); })]);
 }
+
+/** The dark viewer's address for a PDF. `hash`: e.g. page=3&zoom=75. */
+export const viewerUrl = (src, hash = '', dark = true) => `moz-extension://${EXT_UUID}/pdf/viewer.html?src=${encodeURIComponent(src)}${dark ? '' : '&dark=0'}${hash ? `#${hash}` : ''}`;
+/** In-page: the canvas of a drawn page (0 = the current one). */
+export const CANVAS = `((n) => document.querySelector('.page[data-page-number="' + (n || PDFViewerApplication.page) + '"] .canvasWrapper canvas'))`;
 
 export async function open(page, base, url) {
   if (!page.url().startsWith('moz-extension:')) await bounded(page.goto(base + 'start', { waitUntil: 'load' }), 20000);
@@ -118,7 +128,7 @@ export function serve(dir) {
 
 // In-page: most frequent color (page bg), the color with the highest contrast to it (ink).
 const PAGE_STATS = () => {
-  const c = document.getElementById('page');
+  const c = document.querySelector('.page[data-page-number="1"] .canvasWrapper canvas');
   const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
   const counts = new Map();
   for (let i = 0; i < d.length; i += 16) {
@@ -135,15 +145,15 @@ const PAGE_STATS = () => {
   const bg = rgb(bgK);
   let ink = bg;
   for (const k of counts.keys()) if (con(rgb(k), bg) > con(ink, bg)) ink = rgb(k);
-  return { bg: `rgb(${bg})`, ink: `rgb(${ink})`, inkContrast: con(ink, bg), ratio: c.width / parseFloat(c.style.width), images: document.documentElement.dataset.images };
+  return { bg: `rgb(${bg})`, ink: `rgb(${ink})`, inkContrast: con(ink, bg), ratio: c.width / c.getBoundingClientRect().width, images: JSON.parse(document.documentElement.dataset.info || '{}')[1]?.images };
 };
 const PIXELS = (pts) => {
-  const ctx = document.getElementById('page').getContext('2d');
+  const ctx = document.querySelector('.page[data-page-number="1"] .canvasWrapper canvas').getContext('2d');
   return pts.map(([x, y]) => Array.from(ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3)));
 };
 // FNV-1a over the pixels of a rectangle (inset 3 px to skip anti-aliased edges).
 const HASH = (r) => {
-  const ctx = document.getElementById('page').getContext('2d');
+  const ctx = document.querySelector('.page[data-page-number="1"] .canvasWrapper canvas').getContext('2d');
   const x = Math.ceil(r[0]) + 3, y = Math.ceil(r[1]) + 3;
   const d = ctx.getImageData(x, y, Math.floor(r[2]) - 3 - x, Math.floor(r[3]) - 3 - y).data;
   let h = 0x811c9dc5;
@@ -164,12 +174,13 @@ function hueDiff(a, b) {
   return d > 180 ? 360 - d : d;
 }
 
+/** Waits for "page@zoom" (with a trailing @: that page at any zoom). */
 export async function waitRendered(page, want, timeout = 15000) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeout) {
     const s = await bounded(page.evaluate(() => ({ ...document.documentElement.dataset })), 3000).catch(() => ({}));
     if (s.error) return s;
-    if (s.rendered && (!want || s.rendered === want)) return s;
+    if (s.rendered && (!want || s.rendered === want || (want.endsWith('@') && s.rendered.startsWith(want)))) return s;
     await sleep(100);
   }
   return bounded(page.evaluate(() => ({ ...document.documentElement.dataset })), 3000).catch(() => ({}));
@@ -178,9 +189,9 @@ export async function waitRendered(page, want, timeout = 15000) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   try {
-    await access(path.join(opts.ext, 'pdf', 'vendor', 'pdf.min.mjs'));
+    await access(path.join(opts.ext, 'pdf', 'vendor', 'VERSION'));
   } catch (e) {
-    throw new Error('PDF.js not vendored: run `node scripts/vendor-pdfjs.mjs` in extension/ (after npm install)');
+    throw new Error('PDF.js not vendored: run `node scripts/vendor-pdfjs.mjs` in extension/');
   }
   try {
     await access(path.join(PDF_DIR, 'text.pdf'));
@@ -217,9 +228,9 @@ async function main() {
   try {
     extDir = await testCopy(opts.ext);
     await browser.installExtension(extDir);
-    const page = await browser.newPage();
+    let page = await browser.newPage();
     await page.setViewport({ width: 1100, height: 900 });
-    const viewer = (file) => `moz-extension://${EXT_UUID}/pdf/viewer.html?file=${encodeURIComponent(base + file)}`;
+    const viewer = (file, hash = 'zoom=75', dark = true) => viewerUrl(base + file, hash, dark);
     // Report shots (7.6, 0.4i): test PDFs and the owner's PDFs, original vs dark viewer.
     const reportShots = async () => {
       console.log('report shots');
@@ -233,21 +244,17 @@ async function main() {
           const tab = await bounded(browser.newPage(), 20000);
           try {
             await tab.setViewport({ width: 1100, height: 900 });
-            await open(tab, base, viewer(it.file));
-            let r = await waitRendered(tab, '1@1', 60000);
-            if (it.page > 1 && !r.error) {
-              await bounded(tab.evaluate((n) => { const i = document.getElementById('pageNum'); i.value = String(n); i.dispatchEvent(new Event('change')); }, it.page));
-              r = await waitRendered(tab, `${it.page}@1`, 60000);
-            }
-            if (r.error || r.rendered !== `${it.page}@1`) throw new Error(r.error || `rendered ${r.rendered}`);
+            const want = `${it.page}@`;
+            await open(tab, base, viewer(it.file, `page=${it.page}`));
+            let r = await waitRendered(tab, want, 60000);
+            if (r.error || !String(r.rendered).startsWith(want)) throw new Error(r.error || `rendered ${r.rendered}`);
+            await sleep(700); // its neighbours
             await sleep(300);
             await bounded(tab.screenshot({ path: path.join(dir, 'dp.png') }), 30000);
-            await bounded(tab.click('#mode'));
-            for (let k = 0; k < 80 && r.dark !== '0'; k++) { await sleep(100); r = await waitRendered(tab, `${it.page}@1`); }
-            await sleep(300);
+            await bounded(tab.click('#dpMode'));
+            r = await waitRendered(tab, want, 30000);
+            await sleep(700);
             await bounded(tab.screenshot({ path: path.join(dir, 'light.png') }), 30000);
-            await bounded(tab.click('#mode')); // the switch is remembered: back to dark for the next file
-            await sleep(300);
             await writeFile(path.join(dir, 'meta.json'), JSON.stringify({ group: 'pdf', url: '', label: it.label, applied: true }));
             check(r.dark === '0', `report shots for ${it.id} (light + dark)`);
             break;
@@ -263,38 +270,79 @@ async function main() {
       if (failed) process.exitCode = 1;
       return;
     }
+    const shot = (name) => bounded(page.screenshot({ path: path.join(opts.out, name) }), 20000);
+    // Watches every frame: a visible page may never be light, neither its canvas nor its empty box (7.38).
+    const WATCH = () => {
+      const light = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b > 110;
+      window.dpFlash = { frames: 0, light: [] };
+      const look = () => {
+        const f = window.dpFlash;
+        f.frames++;
+        for (const div of document.querySelectorAll('#viewer .page')) {
+          const box = div.getBoundingClientRect();
+          if (box.bottom < 0 || box.top > innerHeight) continue;
+          const n = div.dataset.pageNumber;
+          const bg = getComputedStyle(div).backgroundColor.match(/[\d.]+/g).map(Number);
+          if (bg[3] !== 0 && light(...bg)) f.light.push(`${n} empty`);
+          for (const c of div.querySelectorAll('canvas')) {
+            if (c.hidden || !c.width || !c.getClientRects().length) continue;
+            const ctx = c.getContext('2d');
+            const at = [[4, 4], [c.width - 5, 4], [4, c.height - 5], [c.width - 5, c.height - 5]].map(([x, y]) => ctx.getImageData(x, y, 1, 1).data);
+            if (at.filter((p) => p[3] > 0 && light(...p)).length > 1) f.light.push(`${n} canvas`);
+          }
+        }
+        window.dpWatch = requestAnimationFrame(look);
+      };
+      look();
+    };
+    const flashes = () => bounded(page.evaluate(() => { cancelAnimationFrame(window.dpWatch); return window.dpFlash; }));
+    const toPage = (n) => bounded(page.evaluate((k) => { const i = document.getElementById('pageNumber'); i.value = String(k); i.dispatchEvent(new Event('change')); }, n));
+    const press = async (...keys) => { for (const k of keys) await page.keyboard.down(k); for (const k of keys.reverse()) await page.keyboard.up(k); };
     for (const [name, pages] of [['text.pdf', 6], ['chart.pdf', 1], ['image.pdf', 1]]) {
       console.log(name);
       await open(page, base, viewer(name));
-      let s = await waitRendered(page, '1@1');
-      check(!s.error && s.rendered === '1@1' && Number(s.pages) === pages, `renders page 1 of ${pages} (${s.error || s.rendered}, pages ${s.pages})`);
-      await bounded(page.screenshot({ path: path.join(opts.out, `${name.replace('.pdf', '')}-p1.png`) }));
+      let s = await waitRendered(page, '1@0.75');
+      check(!s.error && s.rendered === '1@0.75' && Number(s.pages) === pages, `renders page 1 of ${pages} (${s.error || s.rendered}, pages ${s.pages})`);
+      await bounded(page.evaluate(WATCH));
+      await shot(`${name.replace('.pdf', '')}-p1.png`);
       if (pages > 1) {
         await page.click('#next');
-        s = await waitRendered(page, '2@1');
-        check(s.rendered === '2@1', `next button -> page 2 (${s.rendered})`);
-        await page.keyboard.press('ArrowRight');
-        s = await waitRendered(page, '3@1');
-        check(s.rendered === '3@1', `ArrowRight -> page 3 (${s.rendered})`);
-        await page.evaluate(() => {
-          const i = document.getElementById('pageNum');
-          i.value = '6';
-          i.dispatchEvent(new Event('change'));
-        });
-        s = await waitRendered(page, '6@1');
-        check(s.rendered === '6@1', `page box -> page 6 (${s.rendered})`);
-        await bounded(page.screenshot({ path: path.join(opts.out, `${name.replace('.pdf', '')}-p6.png`) }));
+        s = await waitRendered(page, '2@0.75');
+        check(s.rendered === '2@0.75', `next button -> page 2 (${s.rendered})`);
+        await toPage(5);
+        s = await waitRendered(page, '5@0.75');
+        check(s.rendered === '5@0.75', `page box -> page 5 (${s.rendered})`);
+        await shot(`${name.replace('.pdf', '')}-p5.png`);
+        // Continuous scrolling: from the top to the last page, with the bottom of one page and the top of the next together on the screen.
+        const both = await bounded(page.evaluate(async () => {
+          const box = document.getElementById('viewerContainer');
+          box.scrollTop = 0;
+          let most = 0;
+          while (box.scrollTop + box.clientHeight < box.scrollHeight - 2) {
+            box.scrollTop += 60;
+            await new Promise((r) => requestAnimationFrame(r));
+            most = Math.max(most, [...document.querySelectorAll('#viewer .page')].filter((d) => { const r = d.getBoundingClientRect(); return r.bottom > 40 && r.top < innerHeight; }).length);
+          }
+          return most;
+        }), 30000);
+        s = await waitRendered(page, '6@0.75');
+        check(both >= 2 && s.rendered === '6@0.75', `scrolling runs through the pages (${both} at once), ends at page ${s.rendered}`);
       }
-      const w1 = await page.evaluate(() => document.getElementById('page').getBoundingClientRect().width);
-      await page.click('#zoomIn');
-      s = await waitRendered(page, `${s.page}@1.25`);
-      const w2 = await page.evaluate(() => document.getElementById('page').getBoundingClientRect().width);
-      check(s.rendered && s.rendered.endsWith('@1.25') && Math.abs(w2 / w1 - 1.25) < 0.02, `zoom in -> 125% (width ${Math.round(w1)} -> ${Math.round(w2)})`);
+      const width = (n) => page.evaluate((k) => document.querySelector(`.page[data-page-number="${k}"]`).getBoundingClientRect().width, n);
+      const w1 = await width(s.page);
+      await page.click('#zoomInButton');
+      await sleep(100);
+      s = await waitRendered(page, `${s.page}@`);
+      const w2 = await width(s.page);
+      check(Number(s.scale) > 0.75 && Math.abs(w2 / w1 - s.scale / 0.75) < 0.02, `zoom in -> ${Math.round(s.scale * 100)}% (width ${Math.round(w1)} -> ${Math.round(w2)})`);
+      await sleep(300);
+      const f = await flashes();
+      check(f.frames > 5 && !f.light.length, `no light page in ${f.frames} frames of changing pages, scrolling and zooming (${[...new Set(f.light)].join(', ')})`);
     }
     // 7.2 dark rendering: compare the dark page with the original (?dark=0) at 100%.
     const grab = async (file, dark) => {
-      await open(page, base, viewer(file) + (dark ? '' : '&dark=0'));
-      await waitRendered(page, '1@1');
+      await open(page, base, viewer(file, 'zoom=75', dark));
+      await waitRendered(page, '1@0.75');
       return bounded(page.evaluate(PAGE_STATS));
     };
     const tl = await grab('text.pdf', false);
@@ -306,8 +354,8 @@ async function main() {
     await bounded(page.screenshot({ path: path.join(opts.out, 'chart-dark.png') }));
     const bars = [[140, 540], [240, 585], [340, 565], [440, 525]]; // bar centers, PDF points
     const before = await bounded(page.evaluate(PIXELS, bars.map(([x, y]) => [x * cl.ratio, (842 - y) * cl.ratio])));
-    await open(page, base, viewer('chart.pdf') + '&dark=0');
-    await waitRendered(page, '1@1');
+    await open(page, base, viewer('chart.pdf', 'zoom=75', false));
+    await waitRendered(page, '1@0.75');
     const light = await bounded(page.evaluate(PIXELS, bars.map(([x, y]) => [x * cl.ratio, (842 - y) * cl.ratio])));
     const dH = light.map((c, i) => hueDiff(c, before[i]));
     check(Math.max(...dH) < 8, `chart: bar hue shift max ${Math.max(...dH).toFixed(1)}° (${light.map((c, i) => `${c}->${before[i]}`).join(', ')}), bg ${cd.bg}`);
@@ -317,14 +365,14 @@ async function main() {
     const id = await grab('image.pdf', true);
     const hd = await bounded(page.evaluate(HASH, photo.map((v) => v * id.ratio)));
     await bounded(page.screenshot({ path: path.join(opts.out, 'image-dark.png') }));
-    check(hl === hd && id.images === '1', `image: photo pixels identical (${hl} vs ${hd}, images ${id.images}), page ${id.bg}`);
+    check(hl === hd && id.images === 1, `image: photo pixels identical (${hl} vs ${hd}, images ${id.images}), page ${id.bg}`);
 
     // 7.4 viewer basics on text.pdf.
     console.log('basics');
     await open(page, base, viewer('text.pdf'));
-    let b = await waitRendered(page, '1@1');
+    let b = await waitRendered(page, '1@0.75');
     const sel = await bounded(page.evaluate(() => {
-      const box = document.getElementById('text');
+      const box = document.querySelector('.page[data-page-number="1"] .textLayer');
       const r = document.createRange();
       r.selectNodeContents(box);
       getSelection().removeAllRanges();
@@ -333,51 +381,68 @@ async function main() {
     }));
     check(sel.spans > 10 && sel.text.includes('Chapter 1') && sel.text.includes('contrast'), `text layer: ${sel.spans} pieces, selection copies "${sel.text.slice(0, 30).replace(/\s+/g, ' ')}…"`);
     await bounded(page.evaluate(() => getSelection().removeAllRanges()));
-    await page.keyboard.down('Control');
-    await page.keyboard.press('f');
-    await page.keyboard.up('Control');
+    await press('Control', 'f');
     const focused = await bounded(page.evaluate(() => document.activeElement && document.activeElement.id));
-    check(focused === 'find', `Ctrl+F focuses the search box (${focused})`);
+    check(focused === 'findInput', `Ctrl+F focuses the search box (${focused})`);
     await page.keyboard.type('Chapter 4');
-    b = await waitRendered(page, '4@1');
-    check(b.rendered === '4@1' && Number(b.hits) >= 1, `search "Chapter 4" -> page 4, ${b.hits} highlighted`);
-    await bounded(page.evaluate(() => { const f = document.getElementById('find'); f.value = 'Chapter'; f.blur(); }));
-    await page.click('#findNext');
-    b = await waitRendered(page, '5@1');
-    check(b.rendered === '5@1', `next match -> page 5 (${b.rendered})`);
-    await page.click('#findPrev');
-    b = await waitRendered(page, '4@1');
-    check(b.rendered === '4@1', `previous match -> page 4 (${b.rendered})`);
-    await page.keyboard.press('End');
-    b = await waitRendered(page, '6@1');
-    check(b.rendered === '6@1', `End -> last page (${b.rendered})`);
-    await page.keyboard.press('Home');
-    b = await waitRendered(page, '1@1');
-    check(b.rendered === '1@1', `Home -> first page (${b.rendered})`);
-    await page.click('#mode');
-    b = await waitRendered(page, '1@1');
-    check(b.dark === '0', `light/dark switch -> original page (dark=${b.dark})`);
-    await page.click('#mode');
-    b = await waitRendered(page, '1@1');
-    check(b.dark === '1', `... and back to dark (dark=${b.dark})`);
+    b = await waitRendered(page, '4@0.75');
+    await sleep(300);
+    const hit = await bounded(page.evaluate(() => { const h = document.querySelector('.textLayer .highlight.selected'); return h && `${h.closest('.page').dataset.pageNumber}: ${h.textContent}`; }));
+    check(b.rendered === '4@0.75' && hit === '4: Chapter 4', `search "Chapter 4" -> page ${b.page}, highlighted "${hit}"`);
+    await shot('text-find.png');
+    await bounded(page.evaluate(() => { const i = document.getElementById('findInput'); i.value = 'Chapter'; i.dispatchEvent(new Event('input')); }));
+    await sleep(600);
+    const at = Number((await waitRendered(page, null)).page);
+    await page.click('#findNextButton');
+    b = await waitRendered(page, `${at + 1}@0.75`);
+    check(b.rendered === `${at + 1}@0.75`, `next match: page ${at} -> ${b.rendered}`);
+    await page.click('#findPreviousButton');
+    b = await waitRendered(page, `${at}@0.75`);
+    check(b.rendered === `${at}@0.75`, `previous match -> page ${at} (${b.rendered})`);
+    await press('Escape');
+    await press('End');
+    b = await waitRendered(page, '6@0.75');
+    check(b.rendered === '6@0.75', `End -> last page (${b.rendered})`);
+    await press('Home');
+    b = await waitRendered(page, '1@0.75');
+    check(b.rendered === '1@0.75', `Home -> first page (${b.rendered})`);
+    const link = await bounded(page.evaluate(() => { const l = [...document.querySelectorAll('.page[data-page-number="1"] .annotationLayer a')].map((x) => x.href).filter(Boolean); return l[0] || ''; }));
+    check(/^https?:/.test(link), `links on the page can be clicked (${link})`);
+    const corner = () => bounded(page.evaluate(`Array.from(${CANVAS}().getContext('2d').getImageData(4, 4, 1, 1).data.slice(0, 3)).join()`));
+    await page.click('#dpMode');
+    b = await waitRendered(page, '1@0.75');
+    check(b.dark === '0' && await corner() === '255,255,255', `light/dark switch -> original page (dark=${b.dark}, paper ${await corner()})`);
+    await page.click('#dpMode');
+    b = await waitRendered(page, '1@0.75');
+    check(b.dark === '1' && await corner() !== '255,255,255', `... and back to dark (dark=${b.dark}, paper ${await corner()})`);
     const orig = await readFile(path.join(PDF_DIR, 'text.pdf'));
-    await page.click('#download');
+    await page.click('#downloadButton');
     let saved = null;
     for (let t = 0; t < 50 && !saved; t++) {
       await sleep(200);
       saved = await readFile(path.join(DL_DIR, 'text.pdf')).catch(() => null);
     }
     check(saved && saved.equals(orig), `Save writes the original file (${saved ? saved.length : 'no file'} vs ${orig.length} bytes)`);
-    await bounded(page.evaluate(() => { window.print = () => { document.documentElement.dataset.printed = '1'; }; }));
-    await page.click('#print');
-    let pr = {};
-    for (let t = 0; t < 150 && pr.printed !== '1'; t++) {
+    await bounded(page.evaluate(() => {
+      window.dpPrint = () => {
+        const imgs = [...document.querySelectorAll('#printContainer img')];
+        Promise.all(imgs.map((i) => i.decode())).then(() => {
+          const papers = imgs.map((i) => { const c = new OffscreenCanvas(8, 8).getContext('2d'); c.drawImage(i, 4, 4, 8, 8, 0, 0, 8, 8); return c.getImageData(4, 4, 1, 1).data.slice(0, 3).join(); });
+          document.documentElement.dataset.printed = JSON.stringify(papers);
+        });
+      };
+    }));
+    await page.click('#printButton');
+    let pr = [];
+    for (let t = 0; t < 150 && !pr.length; t++) {
       await sleep(200);
-      pr = await bounded(page.evaluate(() => ({ ...document.documentElement.dataset, printing: document.documentElement.classList.contains('printing') })));
+      pr = JSON.parse(await bounded(page.evaluate(() => document.documentElement.dataset.printed || '[]')));
     }
-    check(pr.printed === '1' && pr.printPages === '6' && pr.printing, `Print renders the 6 original pages for printing (${pr.printPages} in ${pr.printMs} ms)`);
-    await bounded(page.evaluate(() => window.dispatchEvent(new Event('afterprint'))));
+    check(pr.length === 6 && pr.every((p) => p === '255,255,255'), `Print gets the 6 pages in their original colors (${pr.length}, paper ${pr[0]})`);
 
+    // Firefox shows the saved PDF in a new tab in front, and hidden pages are not drawn: go on in one of our own.
+    page = await bounded(browser.newPage(), 20000);
+    await page.setViewport({ width: 1100, height: 900 });
     await open(page, base, viewer('missing.pdf'));
     const s = await waitRendered(page, null, 8000);
     check(!!s.error, `missing file shows an error (${s.error})`);
@@ -389,8 +454,8 @@ async function main() {
     await bounded(page.goto(base + 'start', { waitUntil: 'load' }), 20000);
     await bounded(page.evaluate(() => { document.cookie = 'dpsession=1; path=/'; }));
     await open(page, base, viewer('private.pdf'));
-    b = await waitRendered(page, '1@1', 10000);
-    check(b.rendered === '1@1', `PDF behind a login cookie opens in the dark viewer (${b.rendered || b.error})`);
+    b = await waitRendered(page, '1@0.75', 10000);
+    check(b.rendered === '1@0.75', `PDF behind a login cookie opens in the dark viewer (${b.rendered || b.error})`);
     await bounded(page.goto(base + 'start', { waitUntil: 'load' }), 20000);
     await bounded(page.evaluate(() => { document.cookie = 'dpsession=; path=/; max-age=0'; }));
     await open(page, base, viewer('private.pdf'));
@@ -402,20 +467,21 @@ async function main() {
     console.log('edge cases');
     t0 = Date.now();
     await open(page, base, viewer('big.pdf'));
-    b = await waitRendered(page, '1@1');
+    b = await waitRendered(page, '1@0.75');
     const firstMs = Number(b.firstMs); // viewer navigation start -> first page drawn
-    check(b.rendered === '1@1' && b.pages === '100' && firstMs < 2000, `100-page PDF: first page ${firstMs} ms after the viewer opened (< 2000), pages ${b.pages}`);
+    check(b.rendered === '1@0.75' && b.pages === '100' && firstMs < 2000, `100-page PDF: first page ${firstMs} ms after the viewer opened (< 2000), pages ${b.pages}`);
     t0 = Date.now();
-    await bounded(page.evaluate(() => { const f = document.getElementById('find'); f.focus(); f.value = 'needle'; f.dispatchEvent(new Event('input')); }));
-    b = await waitRendered(page, '100@1', 20000);
-    check(b.rendered === '100@1', `search across 100 pages -> page 100 in ${Date.now() - t0} ms (${b.rendered})`);
+    await press('Control', 'f');
+    await page.keyboard.type('needle');
+    b = await waitRendered(page, '100@0.75', 20000);
+    check(b.rendered === '100@0.75', `search across 100 pages -> page 100 in ${Date.now() - t0} ms (${b.rendered})`);
     const lockedUrl = base + 'locked.pdf';
     await open(page, base, viewer('locked.pdf'));
     t0 = Date.now();
     while (page.url() !== lockedUrl && Date.now() - t0 < 10000) await sleep(100);
     await sleep(1500);
     check(page.url() === lockedUrl, `password PDF -> Firefox's viewer, no redirect back (${page.url().replace(base, '')})`);
-    await open(page, base, `moz-extension://${EXT_UUID}/pdf/viewer.html?file=${encodeURIComponent('file:///C:/missing/local.pdf')}`);
+    await open(page, base, viewerUrl('file:///C:/missing/local.pdf'));
     const fl = await waitRendered(page, null, 8000);
     check(/Local files/.test(fl.error || ''), `file:// PDF explains the limit (${fl.error})`);
   } finally {

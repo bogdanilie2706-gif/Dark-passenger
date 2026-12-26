@@ -11,7 +11,7 @@ const det = (over = {}) => ({
 
 test('inline PDFs open in the viewer', () => {
   assert.strictEqual(R.pdfRedirect(det(), { enabled: true, viewer: VIEWER }),
-    VIEWER + '?file=' + encodeURIComponent('https://example.org/a/paper.pdf'));
+    VIEWER + '?src=' + encodeURIComponent('https://example.org/a/paper.pdf'));
 });
 
 test('downloads, POSTs, errors, other types and the off switch are left alone', () => {
@@ -51,7 +51,7 @@ test('6.10c: a PDF waits for the stored switch after the event page wakes', asyn
 test('6.10c: loaded switch answers at once; non-PDFs never wait', () => {
   const on = { loaded: true, enabled: true, ready: null };
   assert.deepStrictEqual(R.blockingResponse(det(), on, { viewer: VIEWER }),
-    { redirectUrl: VIEWER + '?file=' + encodeURIComponent('https://example.org/a/paper.pdf') });
+    { redirectUrl: VIEWER + '?src=' + encodeURIComponent('https://example.org/a/paper.pdf') });
   const waiting = { loaded: false, enabled: true, ready: new Promise(() => {}) };
   const html = det({ url: 'https://example.org/', responseHeaders: [{ name: 'Content-Type', value: 'text/html' }] });
   assert.strictEqual(R.blockingResponse(html, waiting, { viewer: VIEWER }), undefined);

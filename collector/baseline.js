@@ -225,17 +225,16 @@ async function run(items, extDir, shotName, done) {
       try {
         await browser.installExtension(copy);
         for (const it of pdfs) {
-          const want = `${it.page || 1}@1`;
+          const want = `${it.page || 1}@0.75`; // one PDF point = one pixel
           const shot = async () => {
             // A fresh tab per document; every call is bounded (a BiDi call can hang across a navigation).
             const page = await viewer.bounded(browser.newPage(), 20000);
             try {
               await page.setViewport({ width: 1100, height: 900 });
-              await viewer.open(page, base, `moz-extension://${viewer.EXT_UUID}/pdf/viewer.html?file=${encodeURIComponent(`${base}${it.id}.pdf`)}`);
-              let s = await viewer.waitRendered(page, '1@1', 60000);
-              for (let k = 2; k <= (it.page || 1); k++) { await viewer.bounded(page.click('#next')); s = await viewer.waitRendered(page, `${k}@1`, 30000); }
+              await viewer.open(page, base, viewer.viewerUrl(`${base}${it.id}.pdf`, `page=${it.page || 1}&zoom=75`));
+              const s = await viewer.waitRendered(page, want, 60000);
               if (s.error || s.rendered !== want) throw new Error(`PDF page did not render (${s.error || s.rendered})`);
-              return await viewer.bounded(page.evaluate(() => document.getElementById('page').toDataURL('image/png')), 60000);
+              return await viewer.bounded(page.evaluate(`${viewer.CANVAS}(${it.page || 1}).toDataURL('image/png')`), 60000);
             } finally { viewer.bounded(page.close(), 5000).catch(() => {}); }
           };
           let data = null;

@@ -707,12 +707,14 @@
     const spread = () => {
       for (let y = 0, p = 0; y < h; y++) {
         for (let x = 0; x < w; x++, p++) {
+          if (!dist[p]) continue;
           if (x) pull(p, p - 1, 2);
           if (y) { pull(p, p - w, 2); if (x) pull(p, p - w - 1, 3); if (x + 1 < w) pull(p, p - w + 1, 3); }
         }
       }
       for (let y = h - 1, p = size - 1; y >= 0; y--) {
         for (let x = w - 1; x >= 0; x--, p--) {
+          if (!dist[p]) continue;
           if (x + 1 < w) pull(p, p + 1, 2);
           if (y + 1 < h) { pull(p, p + w, 2); if (x + 1 < w) pull(p, p + w + 1, 3); if (x) pull(p, p + w - 1, 3); }
         }
@@ -919,12 +921,11 @@
   function mapFill(map, src, w, h, x, y, mapped) {
     const p = y * w + x;
     const i = p * 4;
-    const same = (X, Y) => {
-      if (X < 0 || X >= w || Y < 0 || Y >= h) return true;
-      const j = (Y * w + X) * 4;
-      return src[j] === src[i] && src[j + 1] === src[i + 1] && src[j + 2] === src[i + 2];
-    };
-    if (same(x - 3, y) && same(x + 3, y) && same(x, y - 3) && same(x, y + 3) && same(x - 6, y - 6) && same(x + 6, y + 6)) return mapped(src[i], src[i + 1], src[i + 2]);
+    const [r, g, b] = [src[i], src[i + 1], src[i + 2]];
+    const same = (j) => src[j] === r && src[j + 1] === g && src[j + 2] === b;
+    const row = w * 4;
+    if ((x < 3 || same(i - 12)) && (x + 3 >= w || same(i + 12)) && (y < 3 || same(i - 3 * row)) && (y + 3 >= h || same(i + 3 * row))
+      && (x < 6 || y < 6 || same(i - 6 * row - 24)) && (x + 6 >= w || y + 6 >= h || same(i + 6 * row + 24))) return mapped(r, g, b);
     const sum = [0, 0, 0];
     let n = 0;
     let noisy = false;
@@ -1034,19 +1035,23 @@
     let db = 1e9;
     let divider = false;
     const ai = a * 4;
-    const look = (from, to) => {
-      for (let dy = -to; dy <= to; dy++) {
-        for (let dx = -to; dx <= to; dx++) {
-          if (from && Math.abs(dx) < from && Math.abs(dy) < from) { dx = from - 1; continue; }
-          const X = x + dx;
-          const Y = y + dy;
-          if (X < 0 || X >= w || Y < 0 || Y >= h) continue;
-          const q = Y * w + X;
-          if (white[q] === 2 && !from) divider = true;
-          if ((kind[q] !== 1 && kind[q] !== 2) || map.area[q] === map.area[a]) continue;
+    const area = map.area;
+    const areaA = area[a];
+    const look = (from, to) => { // runs for every edge pixel of the page: the cheap tests come first
+      const x0 = Math.max(-to, -x);
+      const x1 = Math.min(to, w - 1 - x);
+      const y1 = Math.min(to, h - 1 - y);
+      for (let dy = Math.max(-to, -y); dy <= y1; dy++) {
+        const inner = from && Math.abs(dy) < from;
+        for (let dx = x0, q = p + dy * w + x0; dx <= x1; dx++, q++) {
+          if (inner && dx > -from && dx < from) continue;
+          if (!from && white[q] === 2) divider = true;
+          const k = kind[q];
+          if ((k !== 1 && k !== 2) || area[q] === areaA) continue;
           const d = dx * dx + dy * dy;
+          if (d >= db) continue;
           const j = q * 4;
-          if (d < db && Math.abs(src[j] - src[ai]) + Math.abs(src[j + 1] - src[ai + 1]) + Math.abs(src[j + 2] - src[ai + 2]) > (kind[q] === kind[a] ? 2 : 0.7) * FLAT_STEP) { db = d; b = q; }
+          if (Math.abs(src[j] - src[ai]) + Math.abs(src[j + 1] - src[ai + 1]) + Math.abs(src[j + 2] - src[ai + 2]) > (k === kind[a] ? 2 : 0.7) * FLAT_STEP) { db = d; b = q; }
         }
       }
     };
@@ -1514,33 +1519,42 @@
     return out;
   }
   // before: the page as drawn (light); data: after darkening (changed in place). Returns how many pieces were repainted.
+  // Counts colors (5 bits a channel); clear() only touches what was used. `keys`: in order of first use.
+  class ColorBins {
+    constructor() { this.n = new Uint32Array(32768); this.keys = []; }
+    add(k) { if (!this.n[k]++) this.keys.push(k); }
+    clear() { for (const k of this.keys) this.n[k] = 0; this.keys.length = 0; }
+  }
   function unifyText(before, data, w, h, boxes, skip = [], paper) {
     let changed = 0;
+    const bins = new ColorBins(); // around the run
+    const inside = new ColorBins(); // in the run
+    const inkBins = new ColorBins();
     for (const r of textPieces(boxes, w, h)) {
       const cx = (r[0] + r[2]) / 2; const cy = (r[1] + r[3]) / 2;
       if (skip.some((s) => cx >= s[0] && cx <= s[2] && cy >= s[1] && cy <= s[3])) continue;
       const total = (r[2] - r[0]) * (r[3] - r[1]);
       // 1. the background as drawn: the most common color (5 bits a channel) on a ring just around
       // the run (inside it, bold letters can outnumber it).
-      const bins = new Map();
+      bins.clear();
       let ring = 0;
       const R0 = Math.max(0, r[0] - 2); const R1 = Math.min(w - 1, r[2] + 1); const T0 = Math.max(0, r[1] - 2); const T1 = Math.min(h - 1, r[3] + 1);
       for (let y = T0; y <= T1; y++) for (let x = R0; x <= R1; x++) {
         if (y > T0 && y < T1 && x > R0 && x < R1) continue;
         const i = (y * w + x) * 4;
         const k = ((before[i] >> 3) << 10) | ((before[i + 1] >> 3) << 5) | (before[i + 2] >> 3);
-        bins.set(k, (bins.get(k) || 0) + 1);
+        bins.add(k);
         ring++;
       }
       // ... that also lies under the run (a box edge just above it does not).
-      const inside = new Map();
+      inside.clear();
       for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++) {
         const i = (y * w + x) * 4;
         const k = ((before[i] >> 3) << 10) | ((before[i + 1] >> 3) << 5) | (before[i + 2] >> 3);
-        if (bins.has(k)) inside.set(k, (inside.get(k) || 0) + 1);
+        if (bins.n[k]) inside.add(k);
       }
       let mode = -1; let top = 0;
-      for (const [k, c] of bins) if (c > top && c >= 0.15 * ring && (inside.get(k) || 0) >= 0.1 * total) { top = c; mode = k; }
+      for (const k of bins.keys) { const c = bins.n[k]; if (c > top && c >= 0.15 * ring && inside.n[k] >= 0.1 * total) { top = c; mode = k; } }
       if (mode < 0) continue;
       const bg = [0, 0, 0]; let nb = 0;
       for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++) {
@@ -1553,18 +1567,18 @@
       // 2. the ink: the most common color clearly away from the background (not the farthest: a
       // colored box edge inside the run is not the text).
       const dist = (i) => Math.abs(before[i] - bg[0]) + Math.abs(before[i + 1] - bg[1]) + Math.abs(before[i + 2] - bg[2]);
-      const inkBins = new Map();
+      inkBins.clear();
       let inky = 0;
       for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++) {
         const i = (y * w + x) * 4;
         if (dist(i) <= 2 * INK_STEP) continue;
         inky++;
         const k = ((before[i] >> 3) << 10) | ((before[i + 1] >> 3) << 5) | (before[i + 2] >> 3);
-        inkBins.set(k, (inkBins.get(k) || 0) + 1);
+        inkBins.add(k);
       }
       if (inky < 0.02 * total || inky > 0.75 * total) continue;
       let inkKey = -1; let inkTop = 0;
-      for (const [k, c] of inkBins) if (c > inkTop) { inkTop = c; inkKey = k; }
+      for (const k of inkBins.keys) if (inkBins.n[k] > inkTop) { inkTop = inkBins.n[k]; inkKey = k; }
       const ink = [0, 0, 0]; let ni = 0;
       for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++) {
         const i = (y * w + x) * 4;
@@ -1580,10 +1594,10 @@
       let p = 0;
       for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++, p++) {
         const i = (y * w + x) * 4;
-        const d = [before[i] - bg[0], before[i + 1] - bg[1], before[i + 2] - bg[2]];
-        const a = (d[0] * v[0] + d[1] * v[1] + d[2] * v[2]) / vv;
-        const off = Math.hypot(d[0] - a * v[0], d[1] - a * v[1], d[2] - a * v[2]);
-        if (off > OFF_LINE || a < -0.15 || a > 1.3) { alpha[p] = -1; continue; }
+        const d0 = before[i] - bg[0]; const d1 = before[i + 1] - bg[1]; const d2 = before[i + 2] - bg[2];
+        const a = (d0 * v[0] + d1 * v[1] + d2 * v[2]) / vv;
+        const o0 = d0 - a * v[0]; const o1 = d1 - a * v[1]; const o2 = d2 - a * v[2];
+        if (o0 * o0 + o1 * o1 + o2 * o2 > OFF_LINE * OFF_LINE || a < -0.15 || a > 1.3) { alpha[p] = -1; continue; }
         alpha[p] = Math.min(1, Math.max(0, a));
         if (a < 0.08) { bgA[0] += data[i]; bgA[1] += data[i + 1]; bgA[2] += data[i + 2]; nA++; } else if (a > 0.85) { inkA[0] += data[i]; inkA[1] += data[i + 1]; inkA[2] += data[i + 2]; nI++; }
       }
@@ -1648,7 +1662,11 @@
 
   // `runs`: boxes of the page's text runs. The holes of bold colored letters (A, D, R) on white paper
   // look like white drawings on a color too (7.33); there the paper is white all around the run.
+  const GLYPH_FILL = 40; // RGB range: a fill with less is gray or pale
   function keepWhiteGlyphs(before, data, w, h, skip = [], runs = []) {
+    let colored = false; // no such fill on the page: nothing to look for (most text pages)
+    for (let i = 0; i < w * h * 4 && !colored; i += 4) colored = Math.max(before[i], before[i + 1], before[i + 2]) - Math.min(before[i], before[i + 1], before[i + 2]) >= GLYPH_FILL;
+    if (!colored) return 0;
     const onPaper = runs.filter((r) => {
       const [x0, y0, x1, y1] = [Math.max(0, Math.floor(r[0]) - 2), Math.max(0, Math.floor(r[1]) - 2), Math.min(w - 1, Math.ceil(r[2]) + 2), Math.min(h - 1, Math.ceil(r[3]) + 2)];
       let n = 0;
@@ -1661,23 +1679,54 @@
     const side = Math.max(w, h);
     const max = Math.max(8, Math.round(GLYPH_MAX * side));
     const near = (i) => Math.min(before[i], before[i + 1], before[i + 2]) >= 160; // thin strokes never reach pure white
-    const seen = new Uint8Array(w * h);
+    const size = w * h;
+    const open = new Uint8Array(size); // near-white and not looked at yet
+    for (let p = 0; p < size; p++) if (near(p * 4)) open[p] = 1;
     let kept = 0;
-    const stack = [];
-    for (let start = 0; start < w * h; start++) {
-      if (seen[start] || !near(start * 4)) continue;
+    const stack = new Int32Array(size);
+    for (let start = 0; start < size; start++) {
+      if (!open[start]) continue;
       // one 4-connected near-white shape; give up on it once it grows past glyph size
       let x0 = w; let y0 = h; let x1 = -1; let y1 = -1; let big = false;
       const comp = [];
-      stack.length = 0; stack.push(start); seen[start] = 1;
-      while (stack.length) {
-        const p = stack.pop();
+      let tip = 0;
+      const visit = (q) => { if (open[q]) { open[q] = 0; stack[tip++] = q; } };
+      visit(start);
+      while (tip) {
+        if (big) { // not a letter (mostly the paper): its other pixels are only marked, row by row
+          const p = stack[--tip];
+          const x = p % w;
+          let l = p;
+          let r = p;
+          while (l > p - x && open[l - 1]) open[--l] = 0;
+          while (r < p - x + w - 1 && open[r + 1]) open[++r] = 0;
+          const from = l > p - x ? l - 1 : l;
+          const to = r < p - x + w - 1 ? r + 1 : r;
+          for (const d of [-w, w]) {
+            if (from + d < 0 || from + d >= size) continue;
+            for (let q = from + d; q <= to + d; q++) {
+              if (!open[q]) continue;
+              visit(q);
+              while (q < to + d && open[q + 1]) q++; // the rest of this run is found from q
+            }
+          }
+          continue;
+        }
+        const p = stack[--tip];
         const x = p % w; const y = (p - x) / w;
         if (x === 0 || y === 0 || x === w - 1 || y === h - 1) big = true;
         if (!big) comp.push(p);
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
         if (x1 - x0 > max || y1 - y0 > max) big = true;
-        for (const q of [p - 1, p + 1, p - w, p + w, p - w - 1, p - w + 1, p + w - 1, p + w + 1]) if (q >= 0 && q < w * h && !seen[q] && Math.abs((q % w) - x) <= 1 && near(q * 4)) { seen[q] = 1; stack.push(q); }
+        const l = x > 0; const r = x < w - 1; const u = y > 0; const d = y < h - 1;
+        if (l) visit(p - 1);
+        if (r) visit(p + 1);
+        if (u) visit(p - w);
+        if (d) visit(p + w);
+        if (u && l) visit(p - w - 1);
+        if (u && r) visit(p - w + 1);
+        if (d && l) visit(p + w - 1);
+        if (d && r) visit(p + w + 1);
       }
       if (big || comp.length < 4) continue;
       const cx = (x0 + x1) / 2; const cy = (y0 + y1) / 2;
@@ -1718,7 +1767,7 @@
         if (Math.abs(data[i] - before[i]) + Math.abs(data[i + 1] - before[i + 1]) + Math.abs(data[i + 2] - before[i + 2]) <= 30) stays++;
       }
       if (same < 0.85 * win.length || fill < 0.4 * win.length || stays < 0.85 * fill) continue;
-      if (Math.max(...C) - Math.min(...C) < 40 || contrast(top1, C) < 1.5) continue; // gray or pale: not a colored fill
+      if (Math.max(...C) - Math.min(...C) < GLYPH_FILL || contrast(top1, C) < 1.5) continue; // gray or pale: not a colored fill
       // something of the letter went dark: a core pixel, or an edge pixel darker than the fill now
       const fillSum = C[0] + C[1] + C[2];
       const pale = Math.min(...top1) < 255; // its own color: lost once it is much darker than it was

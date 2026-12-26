@@ -39,13 +39,13 @@ async function main() {
     await Promise.all([page.waitForNavigation({ timeout: 15000 }).catch(() => {}), page.click('#l')]);
     await sleep(1500);
     const u1 = await href(page);
-    check('PDF link opens the dark viewer', u1.startsWith('moz-extension://') && u1.includes('viewer.html?file='), u1);
+    check('PDF link opens the dark viewer', u1.startsWith('moz-extension://') && u1.includes('viewer.html?src='), u1);
     const viewerOrigin = u1.split('/pdf/')[0]; // Node's URL gives origin 'null' for moz-extension:
-    const pages = await page.evaluate(() => document.getElementById('pageCount').textContent).catch(() => '?');
+    const pages = await page.evaluate(() => document.documentElement.dataset.pages).catch(() => '?');
     check('viewer rendered the PDF', /^\d+$/.test(pages), `pages=${pages}`);
 
     // 2. "Firefox viewer" button -> the original URL, not redirected again.
-    await Promise.all([page.waitForNavigation({ timeout: 15000 }).catch(() => {}), page.click('#original')]);
+    await Promise.all([page.waitForNavigation({ timeout: 15000 }).catch(() => {}), page.click('#dpOriginal')]);
     await sleep(1500);
     check('"Firefox viewer" opens the PDF itself', (await href(page)) === `${base}/text.pdf`, await href(page));
 
