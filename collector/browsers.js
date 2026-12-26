@@ -27,7 +27,7 @@ export function findFirefox(env = process.env, exists = existsSync) {
   return found;
 }
 
-const LEFTOVER = /^(puppeteer_dev_firefox_profile|dp-sweep)-/;
+const LEFTOVER = /^(puppeteer_dev_firefox_profile-|dp-(force|func|load|native|pdf|perf|phases|share|speed|sweep|times|zip)-)/; // the second group: this folder's own scripts
 const LEFTOVER_AGE_MS = 24 * 3600 * 1000;
 
 /**

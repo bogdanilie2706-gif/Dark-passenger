@@ -16,9 +16,11 @@ test('cleanLeftovers deletes only our folders older than a day', () => {
     };
     make('puppeteer_dev_firefox_profile-old', 25);
     make('dp-sweep-old', 25);
+    make('dp-phases-old', 25);
+    make('dp-other', 25);
     make('puppeteer_dev_firefox_profile-new', 1);
     make('someone-else', 500);
-    assert.equal(cleanLeftovers(dir), 2);
+    assert.equal(cleanLeftovers(dir), 3);
     assert.deepEqual(['puppeteer_dev_firefox_profile-old', 'dp-sweep-old', 'puppeteer_dev_firefox_profile-new', 'someone-else']
       .map((n) => existsSync(path.join(dir, n))), [false, false, true, true]);
     assert.equal(cleanLeftovers(path.join(dir, 'missing')), 0);
