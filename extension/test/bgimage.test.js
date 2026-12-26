@@ -176,3 +176,15 @@ test('isPlatePixels: a pale gray bar without letters; ink, colors or holes make 
   assert.strictEqual(A.mayBePlainStrip(cs('repeat', '0px 0px', 'cover'), 900, 500), false);
   assert.strictEqual(A.mayBePlainStrip(cs('no-repeat', '50% 50%'), 900, 500), false);
 });
+
+test('isFlake: small white dots that move are snow and stay white (4.200, nemira.ro)', () => {
+  const { isFlake } = require('../lib/apply.js');
+  const cs = { width: '7.28px', height: '7.28px', position: 'absolute', animationName: 'fall', borderTopLeftRadius: '50%' };
+  const white = { r: 255, g: 255, b: 255, a: 1 };
+  assert.ok(isFlake(cs, white));
+  assert.ok(!isFlake({ ...cs, animationName: 'none' }, white)); // the inside of a radio button
+  assert.ok(!isFlake({ ...cs, position: 'static' }, white));
+  assert.ok(!isFlake({ ...cs, width: '60px', height: '60px' }, white));
+  assert.ok(!isFlake({ ...cs, borderTopLeftRadius: '0px' }, white));
+  assert.ok(!isFlake(cs, { r: 0, g: 80, b: 200, a: 1 }));
+});
