@@ -1493,7 +1493,8 @@
           if (bg && bg.a > 0 && isTextClip(cs.backgroundClip)) { // paints the letters, not a surface (4.124)
             const m = mapCached('text', bgCss, bg, bgEff);
             if (!m.same) writes.push(['background-color', m.css]);
-          } else if (bg && bg.a > 0 && el !== html && el !== body && isMaskIcon(parseFloat(cs.width), parseFloat(cs.height), cs.maskImage)) {
+          } else if (bg && bg.a > 0 && el !== html && el !== body &&
+            (isMaskIcon(parseFloat(cs.width), parseFloat(cs.height), cs.maskImage) || (isCutIcon(cs) && !(el.textContent || '').trim()))) {
             iconBar = true; // paints a glyph, not a surface (4.139)
             const m = mapCached('text', bgCss, bg, bgEff);
             if (!m.same) writes.push(['background-color', m.css]);
@@ -1531,6 +1532,11 @@
             }
             // Falling snow (nemira.ro in December): dark flakes showed on the pictures, 4.200.
             if (!iconBar && el !== html && el !== body && !el.firstElementChild && isFlake(cs, bg) && !(el.textContent || '').trim()) {
+              iconBar = true;
+              m = { same: true, css: bgCss };
+            }
+            if (!iconBar && el !== html && el !== body && !el.firstElementChild && isLightDisc(cs, bg, originalParentBg(st, win, el)) && !(el.textContent || '').trim() &&
+              ['::before', '::after'].every((p) => /^(none|normal|"")$/.test(win.getComputedStyle(el, p).content))) {
               iconBar = true;
               m = { same: true, css: bgCss };
             }
@@ -1928,7 +1934,7 @@
             const pbgCss = ps.backgroundColor;
             const pbg = Color.parse(pbgCss);
             if (pbg && pbg.a > 0) {
-              const glyph = isMaskIcon(parseFloat(ps.width), parseFloat(ps.height), ps.maskImage); // kth.se's menu icons (4.139)
+              const glyph = isMaskIcon(parseFloat(ps.width), parseFloat(ps.height), ps.maskImage) || (content === '""' && isCutIcon(ps)); // kth.se's menu icons (4.139)
               let m = glyph ? null : liftIfButton(el, pbg, pbgCss, mapCached('bg', pbgCss, pbg, null), cs.color);
               if (glyph || isIconBar(parseFloat(ps.width), parseFloat(ps.height), pbg, bg && bg.a >= 0.99 && !iconBar ? bg : originalParentBg(st, win, el), ps.transform !== 'none' ? 5 : 8)) {
                 m = mapCached('text', pbgCss, pbg, bgEff); // a bar of an icon drawn by a pseudo (4.92)
@@ -4339,6 +4345,46 @@
    */
   function isMaskIcon(w, h, mask) {
     return !!mask && mask.includes('url(') && w > 0 && h > 0 && h <= 64 && (w <= 64 || (w <= 240 && w >= 2 * h));
+  }
+
+  /**
+   * Pure: a small box cut by "clip-path: polygon()" to a shape with an inward corner (the "x" of getsitecontrol's popup,
+   * a chevron, a tick): its background is ink (4.202). Triangles and hexagons have none: tooltip tails and badges are surfaces.
+   */
+  function isCutIcon(cs) {
+    const w = parseFloat(cs.width), h = parseFloat(cs.height);
+    if (!(w > 0 && h > 0 && w <= 40 && h <= 40)) return false;
+    const m = /^polygon\((.*)\)$/.exec(cs.clipPath || '');
+    if (!m) return false;
+    const size = (text, full) => {
+      let sum = 0;
+      for (const p of text.matchAll(/(-?)\s*([\d.]+)(%|px)/g)) sum += (p[1] ? -1 : 1) * (p[3] === '%' ? p[2] * full / 100 : +p[2]);
+      return sum;
+    };
+    const pts = [];
+    for (const part of m[1].split(',')) {
+      const xy = part.trim().match(/calc\([^)]*\)|[^\s]+/g) || [];
+      if (xy.length === 2) pts.push([size(xy[0], w), size(xy[1], h)]);
+    }
+    let left = 0, right = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [a, b, c] = [pts[i], pts[(i + 1) % pts.length], pts[(i + 2) % pts.length]];
+      const turn = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      if (turn > 0.01) right++;
+      else if (turn < -0.01) left++;
+    }
+    return left > 0 && right > 0;
+  }
+
+  /** Pure: an empty small white disc on a dark ground: the moon of a theme switch (prosport.ro, 4.158). It is drawn, not a surface. */
+  function isLightDisc(cs, color, under) {
+    const w = parseFloat(cs.width), h = parseFloat(cs.height);
+    if (!(w >= 6 && w <= 40 && Math.abs(w - h) <= 1) || cs.backgroundImage !== 'none') return false;
+    const rad = cs.borderTopLeftRadius;
+    if (!(/%/.test(rad) ? parseFloat(rad) >= 50 : parseFloat(rad) >= h / 2 - 0.1)) return false;
+    if (!color || color.a < 0.9 || !under) return false;
+    const o = Color.rgbToOklch(color);
+    return o.l >= 0.93 && o.c <= 0.03 && Color.rgbToOklch(under).l < 0.45;
   }
 
   /** Pure: a see-through dark fill with a light outline: an icon made for photos (airbnb.com's hearts, 4.73). It stays. */
@@ -7394,7 +7440,7 @@
   }
 
   const api = {
-    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };

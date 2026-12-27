@@ -795,3 +795,25 @@ test('classifyIconPixels: black letters beside a mark of fine colored lines are 
   const cls = A.classifyIconPixels(d, w, h);
   assert.deepStrictEqual([cls.darkInk, cls.backdrop, cls.invert], [true, false, false]);
 });
+
+test('isCutIcon: a small box cut to a cross or chevron is a glyph, a triangle, a badge or a big shape is not (4.202)', () => {
+  const box = (w, h, clipPath) => ({ width: w + 'px', height: h + 'px', clipPath });
+  const cross = 'polygon(20% 0%, 0% 20%, 30% 50%, 0% 80%, 20% 100%, 50% 70%, 80% 100%, 100% 80%, 70% 50%, 100% 20%, 80% 0%, 50% 30%)';
+  assert.strictEqual(A.isCutIcon(box(12, 12, cross)), true);
+  assert.strictEqual(A.isCutIcon(box(10, 16, 'polygon(0px 0px, calc(100% - 2px) 50%, 0px 100%, 0px calc(100% - 3px), 60% 50%, 0px 3px)')), true);
+  assert.strictEqual(A.isCutIcon(box(12, 12, 'polygon(50% 0%, 0% 100%, 100% 100%)')), false);
+  assert.strictEqual(A.isCutIcon(box(30, 30, 'polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%)')), false);
+  assert.strictEqual(A.isCutIcon(box(400, 300, cross)), false);
+  assert.strictEqual(A.isCutIcon(box(12, 12, 'none')), false);
+});
+
+test('isLightDisc: a small white disc on a dark ground is drawn, on a light page or when big it is a surface (4.158)', () => {
+  const box = (w, r = '50%', img = 'none') => ({ width: w + 'px', height: w + 'px', borderTopLeftRadius: r, backgroundImage: img });
+  const white = { r: 255, g: 255, b: 255, a: 1 }, dark = { r: 34, g: 34, b: 34, a: 1 };
+  assert.strictEqual(A.isLightDisc(box(24), white, dark), true);
+  assert.strictEqual(A.isLightDisc(box(24), white, white), false);
+  assert.strictEqual(A.isLightDisc(box(24), dark, dark), false);
+  assert.strictEqual(A.isLightDisc(box(120), white, dark), false);
+  assert.strictEqual(A.isLightDisc(box(24, '4px'), white, dark), false);
+  assert.strictEqual(A.isLightDisc(box(24, '50%', 'url("a.png")'), white, dark), false);
+});
