@@ -409,3 +409,24 @@ test('trimEdges: the white lines a clipped picture leaves in its box go dark (7.
   assert.ok(data[(30 * w + 81) * 4] < 60);
   assert.strictEqual(data[(30 * w + 79) * 4 + 2], 160);
 });
+
+test('ink that fades on a pale box turned dark gets brighter in its own hue (7.44)', () => {
+  const w = 60; const h = 20;
+  const before = new Uint8ClampedArray(w * h * 4); const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const ink = x > 8 && x < 52 && y > 6 && y < 14 && x % 5 < 2;
+    const i = (y * w + x) * 4;
+    before.set(ink ? [0, 102, 153, 255] : [217, 232, 240, 255], i);
+    data.set(ink ? [59, 142, 198, 255] : [56, 68, 75, 255], i);
+  }
+  assert.strictEqual(D.unifyText(before, data, w, h, [[6, 4, 54, 16]], []), 1);
+  const i = (10 * w + 10) * 4;
+  assert.ok(data[i + 2] > data[i] + 20, 'still blue');
+  assert.ok(data[i] > 90, 'brighter');
+});
+
+test('a clipped picture covers only what the page shows of it (7.44)', () => {
+  const OPS = { save: 1, restore: 2, transform: 3, clip: 4, constructPath: 5, paintImageXObject: 6 };
+  const list = { fnArray: [1, 4, 5, 3, 6, 2, 3, 6], argsArray: [null, null, [0, [], [360, 0, 720, 405]], [414, 0, 0, 438, 306, 0], ['a'], null, [10, 0, 0, 10, 0, 0], ['b']] };
+  assert.deepStrictEqual(D.imageRects(list, OPS), [[360, 0, 720, 405], [0, 0, 10, 10]]);
+});

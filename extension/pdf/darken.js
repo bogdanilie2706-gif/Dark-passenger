@@ -115,7 +115,15 @@
     // Pictures inside a soft mask say how see-through something else is: they are not on the page
     // themselves (a sheet's shadow mask covers the whole sheet, 7.34).
     const masks = [];
-    const add = (m, src) => { if (!masks.some(Boolean)) rects.push({ box: boxOf(m, 0, 0, 1, 1), m, src, order: at }); };
+    // What the page cuts off a picture is not a part of it (7.44).
+    let clip = null;
+    let clipping = false;
+    const cutBox = (b) => (clip ? [Math.max(b[0], clip[0]), Math.max(b[1], clip[1]), Math.min(b[2], clip[2]), Math.min(b[3], clip[3])] : b);
+    const add = (m, src) => {
+      if (masks.some(Boolean)) return;
+      const box = cutBox(boxOf(m, 0, 0, 1, 1));
+      if (box[2] > box[0] && box[3] > box[1]) rects.push({ box, m, src, order: at });
+    };
     let at = 0;
     let ctm = [1, 0, 0, 1, 0, 0];
     const stack = [];
@@ -124,14 +132,19 @@
       const fn = fnArray[i];
       const args = argsArray[i];
       at = i;
-      if (fn === OPS.save) stack.push(ctm);
-      else if (fn === OPS.restore) ctm = stack.pop() || ctm;
+      if (fn === OPS.save) stack.push([ctm, clip]);
+      else if (fn === OPS.restore) [ctm, clip] = stack.pop() || [ctm, clip];
       else if (fn === OPS.transform) ctm = mul(ctm, args);
-      else if (fn === OPS.paintFormXObjectBegin) {
-        stack.push(ctm);
+      else if (fn !== undefined && (fn === OPS.clip || fn === OPS.eoClip)) clipping = true;
+      else if (clipping && fn === OPS.constructPath) {
+        clipping = false;
+        const mm = args && args[2];
+        if (mm && mm.length === 4 && Number.isFinite(mm[0])) clip = cutBox(boxOf(ctm, mm[0], mm[1], mm[2], mm[3]));
+      } else if (fn === OPS.paintFormXObjectBegin) {
+        stack.push([ctm, clip]);
         if (args && Array.isArray(args[0]) && args[0].length === 6) ctm = mul(ctm, args[0]);
         else if (args && args[0] && args[0].length === 6) ctm = mul(ctm, Array.from(args[0]));
-      } else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || ctm;
+      } else if (fn === OPS.paintFormXObjectEnd) [ctm, clip] = stack.pop() || [ctm, clip];
       else if (fn === OPS.beginGroup) masks.push(!!(args && args[0] && args[0].smask));
       else if (fn === OPS.endGroup) masks.pop();
       else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject) add(ctm, args && args[0]);
@@ -692,6 +705,7 @@
   const LABEL_SHARE = 0.12; // of the longer page side: white drawings bigger than this are dividers, not letters
   const HOLE_SHARE = 0.8; // of a white drawing beside small colored areas: the hole of a bold letter
   const HOLE_REACH = 6; // times thin: how far outside a letter its hole's color is looked for
+  const PALE_BOX = 200; // RGB, its lowest channel
   const LETTER_PX = 12; // white pixels that make a label
   const GRAY_FILL_L = [0.35, 0.88]; // a big gray fill in this range can carry white letters like a colored one (7.42)
   const GRAY_FILL_RGB = [60, 216]; // about the same range, as RGB
@@ -777,6 +791,7 @@
     const means = [null]; // and its mean color
     const tiny = [false]; // at most a bold letter: white inside is its hole (D, R, A), not a label
     const speck = [false]; // only a few pixels
+    const stroke = [false]; // no wider than a bold letter's stroke
     const slim = [false]; // and is it as small as a letter (colored text)? Then nothing is written on it
     const isAccent = (p) => {
       const o = rgbToOklab(data[p * 4], data[p * 4 + 1], data[p * 4 + 2]);
@@ -805,6 +820,7 @@
       tiny.push(deep <= thin && n < 6 * thin * thin);
       speck.push(n <= 0.25 * thin * thin);
       slim.push(deep <= thin && n < 3 * thin * thin);
+      stroke.push(deep <= thin);
       let sample = 0;
       let vivid = 0;
       const mean = [0, 0, 0];
@@ -933,8 +949,10 @@
           for (let dx = -1; dx <= 1; dx++) {
             if (x + dx < 0 || x + dx >= w || y + dy < 0 || y + dy >= h) continue;
             const q = p + dy * w + dx;
-            if (white[q] || !isWhite(q)) continue;
-            if (kind[q] === 1) { paper = true; continue; }
+            if (white[q]) continue;
+            // Paper, or a pale box: brighter dots in the holes of the letters on it are no letters (7.44).
+            if (kind[q] === 1 && !skipped[q] && Math.min(data[q * 4], data[q * 4 + 1], data[q * 4 + 2]) >= PALE_BOX) { paper = true; continue; }
+            if (!isWhite(q)) continue;
             white[q] = 1;
             stack[top++] = q;
           }
@@ -964,7 +982,28 @@
       if (rgbToOklab(data[q], data[q + 1], data[q + 2])[0] < ACCENT_MIN_L) keptColors.push(first[a]);
     }
     // Lines may cut one shape into several areas: all areas of that color are kept.
-    for (let a = 1; a <= areas; a++) if (!slim[a] && keptColors.some((q) => diff(first[a], q) <= FLAT_STEP)) keepArea[a] = 1;
+    const alike = new Set();
+    for (let a = 1; a <= areas; a++) if (!slim[a] && keptColors.some((q) => diff(first[a], q) <= FLAT_STEP)) { keepArea[a] = 1; if (stroke[a] && letters[a] < LETTER_PX) alike.add(a); }
+    // ... but not the big letters of a title in that color: strokes with paper around them (7.44).
+    if (alike.size) {
+      const onPaper = new Int32Array(areas + 1);
+      const all = new Int32Array(areas + 1);
+      for (let p = 0; p < size; p++) {
+        const a = area[p];
+        if (!alike.has(a) || kind[p] !== 2) continue;
+        const x = p % w;
+        const y = (p - x) / w;
+        for (const [d, room] of [[-1, x], [1, w - 1 - x], [-w, y], [w, h - 1 - y]]) {
+          if (!room || area[p + d] === a) continue;
+          for (let k = 1, q = p + d; k <= Math.min(room, 2 * NEAR); k++, q += d) {
+            if (!kind[q]) continue;
+            if (area[q] !== a) { all[a]++; if (kind[q] === 1) onPaper[a]++; }
+            break;
+          }
+        }
+      }
+      for (const a of alike) if (onPaper[a] > 0.7 * all[a]) keepArea[a] = 0;
+    }
     const kept = new Uint8Array(size);
     for (let p = 0; p < size; p++) if (kind[p] === 2 && keepArea[area[p]]) kept[p] = 1;
     return { kind, near, dist, white, kept, area, means, skipped, line: new Uint8Array(size), outline: Math.max(4.4, OUTLINE * thin), reach: 2 * (thin + NEAR) };
@@ -1235,6 +1274,12 @@
     look(0, NEAR);
     // On the fill's side of a slanted outline the paper is a little further away (7.32).
     if (b < 0 && src[p * 4] + src[p * 4 + 1] + src[p * 4 + 2] < 0.85 * (src[ai] + src[ai + 1] + src[ai + 2])) look(NEAR + 1, 2 * NEAR);
+    // Between the letters on a pale box: exactly the color of the box, which goes on a little further away (7.44).
+    const lowest = Math.min(src[p * 4], src[p * 4 + 1], src[p * 4 + 2]);
+    if (b < 0 && kind[a] === 2 && lowest >= PALE_BOX && lowest < 235) {
+      look(NEAR + 1, 3 * NEAR);
+      if (b >= 0 && (kind[b] !== 1 || Math.abs(src[b * 4] - src[p * 4]) + Math.abs(src[b * 4 + 1] - src[p * 4 + 1]) + Math.abs(src[b * 4 + 2] - src[p * 4 + 2]) > 12)) { b = -1; db = 1e9; }
+    }
     if (kind[a] !== 2 && (b < 0 || kind[b] !== 2)) return b < 0 ? 0 : null;
     // The color of a fill is that of its whole area: single pixels of compressed pictures are noisy.
     const colorOf = (q) => {
@@ -1799,6 +1844,8 @@
     add(k) { if (!this.n[k]++) this.keys.push(k); }
     clear() { for (const k of this.keys) this.n[k] = 0; this.keys.length = 0; }
   }
+  const FADED = 3.2; // contrast
+  const WAS_CLEAR = 3.8; // contrast; thin letters never reach their full color
   function unifyText(before, data, w, h, boxes, skip = [], paper) {
     let changed = 0;
     const bins = new ColorBins(); // around the run
@@ -1894,11 +1941,19 @@
       spreadB /= nA;
       if (spreadB > 30) continue;
       const mixed = Math.min(up, down) >= Math.max(3, MIXED_SHARE * (up + down));
-      if (!mixed) continue; // low contrast alone is left to the mapping: thin anti-aliased text reads as gray here
+      // Ink that was readable on its pale box and no longer is on the dark one (7.44). Otherwise low
+      // contrast alone is left to the mapping: thin anti-aliased text reads as gray here.
+      const faded = !mixed && nI >= 0.05 * inky && contrast(inkA, bgA) < FADED && contrast(ink, bg) >= WAS_CLEAR && lum(ink) < lum(bg) && lum(inkA) > lb;
+      if (!mixed && !faded) continue;
       // 4. one ink: as mapped, else as designed, else the plain light or dark ink.
       const mappedInk = mapColor(Math.round(ink[0]), Math.round(ink[1]), Math.round(ink[2]), paper);
       const plain = [mapColor(0, 0, 0, paper), [20, 20, 20]];
       let use = [mappedInk, ink.map(Math.round)].find((c) => contrast(c, bgA) >= 4.5);
+      // Faded ink gets brighter in its own hue, just enough to read.
+      for (let t = 0.1; !use && faded && t < 1; t += 0.1) {
+        const c = inkA.map((q, k) => Math.round(q + t * (plain[0][k] - q)));
+        if (contrast(c, bgA) >= 4.5) use = c;
+      }
       if (!use) use = contrast(plain[0], bgA) >= contrast(plain[1], bgA) ? plain[0] : plain[1];
       p = 0;
       for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++, p++) {
@@ -1945,7 +2000,7 @@
       const [x0, y0, x1, y1] = [Math.max(0, Math.floor(r[0]) - 2), Math.max(0, Math.floor(r[1]) - 2), Math.min(w - 1, Math.ceil(r[2]) + 2), Math.min(h - 1, Math.ceil(r[3]) + 2)];
       let n = 0;
       let white = 0;
-      const look = (x, y) => { const i = (y * w + x) * 4; n++; if (Math.min(before[i], before[i + 1], before[i + 2]) >= 235) white++; };
+      const look = (x, y) => { const i = (y * w + x) * 4; n++; if (Math.min(before[i], before[i + 1], before[i + 2]) >= PALE_BOX) white++; };
       for (let x = x0; x <= x1; x++) { look(x, y0); look(x, y1); }
       for (let y = y0; y <= y1; y++) { look(x0, y); look(x1, y); }
       return n && white >= 0.8 * n;
