@@ -483,6 +483,26 @@ test('isOnVividFill: a dark label box on a green page, also at its top edge; not
   assert.strictEqual(D.isOnVividFill(page([30, 60, 120]), w, h, [40, 20, 90, 70]), false);
 });
 
+test('isGrayLabel: a gray pill with white text; not without text, light gray, dark or colored (7.47)', () => {
+  const w = 160, h = 60;
+  const pill = (color, text = true) => {
+    const d = new Uint8ClampedArray(w * h * 4).fill(255);
+    for (let y = 10; y < 40; y++) for (let x = 20; x < 140; x++) {
+      const dx = Math.max(35 - x, 0, x - 124), dy = y - 24.5;
+      if (dx * dx + dy * dy > 15 * 15) continue;
+      d.set(text && y >= 20 && y < 30 && x > 45 && x < 115 && x % 5 < 2 ? [255, 255, 255, 255] : [...color, 255], (y * w + x) * 4);
+    }
+    return d;
+  };
+  const box = [20, 10, 140, 40];
+  assert.strictEqual(D.isGrayLabel(pill([95, 95, 95]), w, h, box), true);
+  assert.strictEqual(D.isGrayLabel(pill([95, 95, 95], false), w, h, box), false);
+  assert.strictEqual(D.isGrayLabel(pill([200, 200, 200]), w, h, box), false);
+  assert.strictEqual(D.isGrayLabel(pill([30, 30, 30]), w, h, box), false);
+  assert.strictEqual(D.isGrayLabel(pill([20, 90, 200]), w, h, box), false);
+  assert.strictEqual(D.isGrayLabel(pill([95, 95, 95]), w, h, [10, 5, 150, 45]), false); // not the box itself
+});
+
 test('darkenPixels: the soft middle of a dark "g" on a bright fill stays ink (7.46)', () => {
   // A real letter (14 x 18 px, RGB) of a brochure's back page, on its green.
   const g = [

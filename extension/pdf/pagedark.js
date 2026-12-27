@@ -108,10 +108,19 @@ export async function darkenPage({ data, w, h, images, shadings, fills, whites, 
   // Big flat fills that are already dark (a slide's deep blue background) stay too, with their
   // white text (7.12); a dark fill mostly covered by light cards later is not kept (FILL_DARK_SHARE).
   let darkFills = 0;
+  let grayLabels = 0;
   for (const r of fills) {
     const area = (r[2] - r[0]) * (r[3] - r[1]);
     const band = r[2] - r[0] >= BAND_WIDTH * w && r[3] - r[1] >= BAND_MIN_HEIGHT * h;
     const label = area < SHADING_MIN_AREA * pageArea && !band;
+    if (label && textBoxes.some((t) => t[0] >= r[0] - 2 && t[2] <= r[2] + 2 && t[1] >= r[1] - 4 && t[3] <= r[3] + 4) && DPPdfDark.isGrayLabel(data, w, h, r)) {
+      skip.push(r);
+      solid.push(r);
+      const i = ((Math.floor(r[1]) + 2) * w + Math.round((r[0] + r[2]) / 2)) * 4;
+      covered.push({ r, over: [r], fill: Math.min(data[i], data[i + 1], data[i + 2]) }); // the paper at its round corners
+      grayLabels++;
+      continue;
+    }
     if (label && !(area >= LABEL_MIN_AREA * pageArea && Math.min(r[2] - r[0], r[3] - r[1]) >= LABEL_MIN_SIDE && DPPdfDark.isOnVividFill(data, w, h, r))) continue;
     if (skip.some((s) => s[0] <= r[0] && s[1] <= r[1] && s[2] >= r[2] && s[3] >= r[3])) continue;
     // With a photo on it, the text takes more of what is left (7.45).
@@ -124,6 +133,7 @@ export async function darkenPage({ data, w, h, images, shadings, fills, whites, 
     darkFills++;
   }
   info.darkFills = darkFills;
+  info.grayLabels = grayLabels;
   let paper;
   let deckBack = null; // the gradient of the deck's dark slides, for this light one
   if (toneW) paper = DPPdfDark.paperTone(tone.map((v) => v / toneW));
@@ -142,7 +152,7 @@ export async function darkenPage({ data, w, h, images, shadings, fills, whites, 
   const before = data.slice();
   DPPdfDark.darkenPixels(data, w, h, skip, paper);
   for (const r of solid) DPPdfDark.trimEdges(before, data, w, h, r, paper);
-  for (const c of covered) DPPdfDark.uncoverPaper(before, data, w, h, c.r, c.over, paper);
+  for (const c of covered) DPPdfDark.uncoverPaper(before, data, w, h, c.r, c.over, paper, c.fill);
   for (const s of shadows) DPPdfDark.blendLayer(before, data, w, h, s.layer, s.at, skip, paper, true);
   // Around and inside cut-out pictures the page shows: dark, not the white they were drawn on (7.33).
   if (cutouts.length) {

@@ -251,7 +251,9 @@
 
   /** The white of `covers` (pixel boxes of white shapes drawn over a kept photo) becomes dark paper,
    *  where it runs on into the paper outside the photo's `box`. */
-  function uncoverPaper(before, data, w, h, box, covers, paper) {
+  // `fill`: the box is a label of this gray level (7.47), so its soft edge is a mix of it and the paper.
+  function uncoverPaper(before, data, w, h, box, covers, paper, fill = 0) {
+    const from = fill ? fill + 6 : 160;
     const page = mapColor(255, 255, 255, paper, !!paper);
     const low = (i) => Math.min(before[i], before[i + 1], before[i + 2]);
     const seen = new Set();
@@ -265,12 +267,12 @@
         const p = y * w + x;
         if (x < x0 || x > x1 || y < y0 || y > y1 || seen.has(p)) return;
         const v = low(p * 4);
-        if (v < 160) return;
+        if (v < from) return;
         seen.add(p);
         if (v >= 250) queue.push(p);
         const i = p * 4; // a soft edge: as dark as it was light
-        const t = v >= 250 ? 1 : (v - 160) / 90;
-        for (let k = 0; k < 3; k++) data[i + k] = Math.round(t * page[k] + (1 - t) * 0.5 * before[i + k]);
+        const t = v >= 250 ? 1 : (v - (fill || from)) / (250 - (fill || from));
+        for (let k = 0; k < 3; k++) data[i + k] = Math.round(t * page[k] + (1 - t) * (fill || 0.5 * before[i + k]));
       };
       const open = (x, y) => x >= 0 && y >= 0 && x < w && y < h && low((y * w + x) * 4) >= 250;
       const edgeX0 = x0 <= box[0] + 1, edgeX1 = x1 >= box[2] - 2, edgeY0 = y0 <= box[1] + 1, edgeY1 = y1 >= box[3] - 2;
@@ -311,6 +313,39 @@
       return vivid >= ON_VIVID_SIDE * (Math.floor(n / 2) + 1);
     };
     return (side(x0, y0, x0, y1) && side(x1, y0, x1, y1)) || (side(x0, y0, x1, y0) && side(x0, y1, x1, y1));
+  }
+
+  const GRAY_LABEL = { minL: 0.38, maxL: 0.567, maxC: 0.03, share: 0.55, white: 0.02 }; // up to #767676, white on it is 4.5:1
+  /** A gray button or tag with white text (7.47): turned around, its text would lose contrast, so it stays as it is. */
+  function isGrayLabel(data, w, h, box) {
+    const x0 = Math.max(0, Math.floor(box[0]));
+    const y0 = Math.max(0, Math.floor(box[1]));
+    const x1 = Math.min(w, Math.ceil(box[2]));
+    const y1 = Math.min(h, Math.ceil(box[3]));
+    if (x1 - x0 < 12 || y1 - y0 < 12) return false;
+    const gray = (x, y) => {
+      const i = (y * w + x) * 4;
+      const o = rgbToOklab(data[i], data[i + 1], data[i + 2]);
+      return o[0] >= GRAY_LABEL.minL && o[0] <= GRAY_LABEL.maxL && Math.hypot(o[1], o[2]) <= GRAY_LABEL.maxC;
+    };
+    // The box is the label itself: gray in the middle of each side (its corners may be round).
+    const mx = (x0 + x1) >> 1;
+    const my = (y0 + y1) >> 1;
+    if (![[mx, y0 + 2], [mx, y1 - 3], [x0 + 2, my], [x1 - 3, my]].every(([x, y]) => gray(x, y))) return false;
+    let fill = 0;
+    let white = 0;
+    let n = 0;
+    const sx = Math.max(1, Math.floor((x1 - x0) / 80));
+    const sy = Math.max(1, Math.floor((y1 - y0) / 40));
+    const ix = Math.round((x1 - x0) * 0.1); // white text, not the paper at round corners
+    for (let y = y0; y < y1; y += sy) {
+      for (let x = x0; x < x1; x += sx) {
+        n++;
+        if (gray(x, y)) fill++;
+        else if (x > x0 + ix && x < x1 - ix && Math.min(...data.subarray((y * w + x) * 4, (y * w + x) * 4 + 3)) >= 185) white++; // thin letters at a small zoom are not full white
+      }
+    }
+    return fill >= GRAY_LABEL.share * n && white >= GRAY_LABEL.white * n;
   }
 
   function darkShare(data, w, h, box, maxL, except = []) {
@@ -2271,7 +2306,7 @@
     return kept;
   }
 
-  const api = { keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, isOnVividFill, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isLetterHole, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
+  const api = { keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, isOnVividFill, isGrayLabel, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isLetterHole, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DPPdfDark = api;
 })(typeof self !== 'undefined' ? self : this);
