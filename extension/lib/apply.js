@@ -1864,6 +1864,8 @@
               if (how === 'paper') {
                 const m = mapCached('bg', cs.fill, Color.parse(cs.fill), null);
                 if (!m.same) writes.push(['fill', m.css]);
+              } else if (how === true && cs.fill === cs.color) {
+                writes.push(['fill', cs.fill]); // currentColor: it would follow the text color we write
               } else if (!how) {
                 const c = Color.parse(cs.fill);
                 const under = c && c.a >= 0.99 && Color.rgbToOklch(c).c >= TONE_MIN_C && bgEff ? originalParentBg(st, win, el) : null;
@@ -4490,6 +4492,7 @@
       const shapes = [];
       const fills = [];
       const strokes = [];
+      const lines = []; // light ones
       let plate = null; // the first painted shape, when it is a dark rect that fills the drawing
       let onPlate = false;
       for (const s of svg.querySelectorAll('path, rect, circle, ellipse, polygon')) {
@@ -4498,6 +4501,7 @@
         if (line && line.a > 0) {
           const o = Color.rgbToOklch(line);
           strokes.push({ L: o.l, C: o.c });
+          if (o.l >= PLATE_LETTER_L) lines.push({ node: s, rect: s.getBoundingClientRect(), L: o.l, C: o.c, rgb: line });
         }
         const f = Color.parse(look.fill);
         if (!f || f.a === 0) continue;
@@ -4517,7 +4521,7 @@
       const order = new Map();
       let i = 0;
       for (const d of svg.querySelectorAll('*')) order.set(d, i++);
-      info = { shapes, multi: isMulticolorArtwork(fills), blackWhite: isBlackAndWhite(fills, strokes), order, plate: onPlate ? plate : null };
+      info = { shapes, lines, multi: isMulticolorArtwork(fills), blackWhite: isBlackAndWhite(fills, strokes), order, plate: onPlate ? plate : null };
       cache.set(svg, info);
     }
     if (info.blackWhite) return L >= BW_PAPER_L ? 'paper' : false;
@@ -4528,9 +4532,10 @@
     // turned pink and gray under their white letters).
     // A disc too (nivea.com's blue logo turned pale, its white name with it, 4.171); under a dark one a light gray
     // sign counts as well (specialized.com's arrow buttons: both came out the same gray).
-    const disc = /^(circle|ellipse)$/.test(el.localName);
+    // A disc drawn as a path and a sign drawn as a line too (wmf.com's slider arrows, 4.187).
+    const disc = /^(circle|ellipse)$/.test(el.localName) || isDiscPath(el);
     if ((disc || isBoxShape(el)) && info.order.has(el) &&
-      isLetterPlate(el.getBoundingClientRect(), info.shapes.filter((s) => (s.L >= PLATE_LETTER_L || disc && L < SVG_GLYPH_MAX_L && Color.contrast(s.rgb, c) >= 3) && info.order.get(s.node) > info.order.get(el)), disc ? 0.1 : 0.2)) return true;
+      isLetterPlate(el.getBoundingClientRect(), info.shapes.concat(disc ? info.lines : []).filter((s) => (s.L >= PLATE_LETTER_L || disc && L < SVG_GLYPH_MAX_L && Color.contrast(s.rgb, c) >= 3) && info.order.get(s.node) > info.order.get(el)), disc ? 0.06 : 0.2)) return true;
     const dark = L < SVG_GLYPH_MAX_L;
     if (info.multi && !dark) return true;
     if (!dark) return false;
@@ -4550,6 +4555,15 @@
   }
 
   const PLATE_LETTER_L = 0.9;
+  /** A <path> that draws one full circle: a start and arcs only, all of one radius. */
+  function isDiscPath(el) {
+    if (el.localName !== 'path') return false;
+    const d = (el.getAttribute('d') || '').trim();
+    if (d.length > 200 || !/^M[\d\s.,-]+(?:a[\d\s.,-]+)+z?$/i.test(d)) return false;
+    const r = /a\s*([\d.]+)[\s,]+([\d.]+)/i.exec(d);
+    const b = el.getBoundingClientRect();
+    return !!r && r[1] === r[2] && b.width > 0 && Math.abs(b.width - b.height) <= 0.02 * b.width + 0.5;
+  }
   /** A <rect>, or a <path> that draws one box with straight level lines only. */
   function isBoxShape(el) {
     if (el.localName === 'rect') return true;

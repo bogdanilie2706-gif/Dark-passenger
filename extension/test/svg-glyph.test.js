@@ -219,3 +219,17 @@ test('glyphOnSvgShape: a dark disc under a light gray arrow stays dark (speciali
   assert.strictEqual(keeps('rgb(70, 70, 70)', 'rgb(184, 184, 184)'), true);
   assert.notStrictEqual(keeps('rgb(70, 70, 70)', 'rgb(90, 90, 90)'), true);
 });
+
+test('glyphOnSvgShape: a disc drawn as a path under an arrow drawn as a line stays dark (wmf.com, 4.187)', () => {
+  const svg = { getAttribute: () => '0 0 45 45' };
+  const node = (d, fill, stroke, box) => ({ localName: 'path', fill, stroke, ownerSVGElement: svg, closest: () => null, getAttribute: (n) => (n === 'd' ? d : null),
+    getBoundingClientRect: () => ({ left: box[0], top: box[1], width: box[2], height: box[3] }), compareDocumentPosition: () => 2 });
+  const win = { getComputedStyle: (e) => ({ fill: e.fill, stroke: e.stroke }) };
+  const keeps = (d) => {
+    svg.nodes = [node(d, 'rgb(83, 85, 90)', 'none', [0, 0, 45, 45]), node('m24.604 28.863-6.364-6.364 6.364-6.364', 'none', 'rgb(255, 255, 255)', [16, 14, 10, 17])];
+    svg.querySelectorAll = () => svg.nodes;
+    return A.glyphOnSvgShape(svg.nodes[0], win, new Map(), 'rgb(83, 85, 90)');
+  };
+  assert.strictEqual(keeps('M22.5 0A22.5 22.5 0 1 1 0 22.5 22.5 22.5 0 0 1 22.5 0'), true);
+  assert.notStrictEqual(keeps('M22.5 0L45 22 22 45 0 22z'), true); // not a disc
+});
