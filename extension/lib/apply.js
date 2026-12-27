@@ -1775,7 +1775,9 @@
           // Wrappers keep it too, or their mapped color would be inherited (sweep 4.57).
           const tc0 = keepsTextOverMedia(Color.parse(colorCss)) ? Color.parse(colorCss) : null;
           // A part of a kept headline without a box of its own is where the headline is (nivea.com, display: contents, 4.178).
-          const boxless = !!inherits && st.keptOnMedia.has(pEl) && cs.display === 'contents';
+          // The same for a word that flips in: edge-on, it has no height when it is added (cnair.ro's rotating headline).
+          const edgeOn = () => { const b = el.getBoundingClientRect(); return b.width < 2 || b.height < 2; };
+          const boxless = !!inherits && st.keptOnMedia.has(pEl) && (cs.display === 'contents' || (!!tc0 && cs.animationName !== 'none' && edgeOn()));
           const ownText = hasOwnText(el);
           // A label on a face painted by its button's ::before is on that face, not on the photo around the button
           // (oceanconservancy.org's "Donate": the face turned dark and the label stayed black).
