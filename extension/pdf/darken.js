@@ -1780,6 +1780,63 @@
   }
 
   /**
+   * Cut-out pictures often have the white of their old background mixed into the outline (4.203): a bright, jagged
+   * line on the dark page. The color just inside the outline tells how much white is in it; that share becomes
+   * the page. `layer`: the pictures alone for the part `at` of the page. Outlines on something other than paper stay.
+   */
+  const MATTE_RINGS = 2; // px deep
+  const MATTE_PAPER = 235;
+  const MATTE_MIN = 40; // the object must differ from white by this much, else there is nothing to tell apart
+  function unmatte(before, data, w, h, layer, at, keep = []) {
+    const [ax, ay, aw, ah] = at;
+    const ring = new Uint8Array(aw * ah); // 0 = object, 1.. = from the outline inward, 255 = outside
+    for (let j = 0; j < ring.length; j++) if (layer[j * 4 + 3] < 8) ring[j] = 255;
+    const near = (j, fn) => {
+      const x = j % aw, y = (j - x) / aw;
+      for (let v = Math.max(0, y - 1); v <= Math.min(ah - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(aw - 1, x + 1); u++) if (u !== x || v !== y) fn(v * aw + u);
+    };
+    const page = (j) => { const x = j % aw + ax, y = Math.floor(j / aw) + ay; return x < 0 || y < 0 || x >= w || y >= h ? -1 : (y * w + x) * 4; };
+    const rings = [];
+    for (let n = 1; n <= MATTE_RINGS + 1; n++) {
+      const list = [];
+      const from = n === 1 ? 255 : n - 1;
+      for (let j = 0; j < ring.length; j++) {
+        if (ring[j]) continue;
+        const x = j % aw;
+        if ((x && ring[j - 1] === from) || (x < aw - 1 && ring[j + 1] === from) || (j >= aw && ring[j - aw] === from) || (j + aw < ring.length && ring[j + aw] === from)) list.push(j);
+      }
+      for (const j of list) ring[j] = n;
+      rings.push(list);
+    }
+    const dark = new Map(); // the page next to the outline, darkened; only where it was paper
+    const inside = new Map(); // the object's own color
+    const mean = (map, j, ok) => {
+      const s = [0, 0, 0];
+      let n = 0;
+      near(j, (q) => { const c = ok(q) ? map(q) : null; if (c) { n++; for (let k = 0; k < 3; k++) s[k] += c[k]; } });
+      return n ? s.map((v) => v / n) : null;
+    };
+    const light = (q) => { const i = page(q); return i >= 0 && Math.min(before[i], before[i + 1], before[i + 2]) >= MATTE_PAPER ? data.subarray(i, i + 3) : null; };
+    for (let n = 1; n <= MATTE_RINGS; n++) for (const j of rings[n - 1]) { const c = n === 1 ? mean(light, j, (q) => ring[q] === 255) : mean((q) => dark.get(q), j, (q) => ring[q] === n - 1); if (c) dark.set(j, c); }
+    const own = (q) => { const i = page(q); return i >= 0 && layer[q * 4 + 3] >= 250 ? before.subarray(i, i + 3) : null; };
+    for (let n = MATTE_RINGS; n >= 1; n--) for (const j of rings[n - 1]) { const c = n === MATTE_RINGS ? mean(own, j, (q) => ring[q] === 0 || ring[q] === n + 1) : mean((q) => inside.get(q), j, (q) => ring[q] === n + 1); if (c) inside.set(j, c); }
+    for (let n = 0; n < MATTE_RINGS; n++) {
+      for (const j of rings[n]) {
+        const under = dark.get(j), c = inside.get(j), i = page(j);
+        if (!under || !c || i < 0) continue;
+        const x = (i / 4) % w, y = Math.floor(i / 4 / w);
+        if (keep.some((b) => x >= Math.floor(b[0]) && x < Math.ceil(b[2]) && y >= Math.floor(b[1]) && y < Math.ceil(b[3]))) continue;
+        let top = 0, low = 0;
+        for (let k = 0; k < 3; k++) { const d = 255 - c[k]; top += (255 - before[i + k]) * d; low += d * d; }
+        if (low < 3 * MATTE_MIN * MATTE_MIN) continue;
+        const share = Math.min(1, Math.max(0, top / low)); // of the object in this pixel
+        if (share > 0.95) continue;
+        for (let k = 0; k < 3; k++) data[i + k] = Math.round(share * c[k] + (1 - share) * under[k]);
+      }
+    }
+  }
+
+  /**
    * A page that is one single picture (an exported map, 7.40) has its white margins inside the picture.
    * Returns the box of the framed part, or `box` when the picture does not fill the page or its content is
    * not a full rectangle, drawn up to all four corners: a scanned page is white around its text and stays whole.
@@ -2358,7 +2415,7 @@
     return kept;
   }
 
-  const api = { withLightness, scanPicture, keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, isOnVividFill, isGrayLabel, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isLetterHole, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
+  const api = { unmatte, withLightness, scanPicture, keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, isOnVividFill, isGrayLabel, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isLetterHole, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DPPdfDark = api;
 })(typeof self !== 'undefined' ? self : this);

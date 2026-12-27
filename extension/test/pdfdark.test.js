@@ -535,3 +535,27 @@ test('darkenPixels: the soft middle of a dark "g" on a bright fill stays ink (7.
   for (let p = 0; p < w * h; p++) if (d[p * 4] + d[p * 4 + 1] + d[p * 4 + 2] > before[p * 4] + before[p * 4 + 1] + before[p * 4 + 2] + 60) lighter++;
   assert.strictEqual(lighter, 0);
 });
+
+test('unmatte: white mixed into the outline of a cut-out becomes the dark page; its own colors and outlines off paper stay (4.203, IMAP sheet)', () => {
+  const w = 40, h = 40;
+  const make = (paper) => {
+    const before = new Uint8ClampedArray(w * h * 4).fill(255);
+    const data = new Uint8ClampedArray(w * h * 4).fill(255);
+    const layer = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const inside = x >= 10 && x < 30 && y >= 10 && y < 30;
+        const rim = inside && (x === 10 || x === 29 || y === 10 || y === 29);
+        const c = rim ? [140, 140, 140] : [25, 25, 25];
+        if (inside) { before.set(c, i); data.set(c, i); layer.set([...c, 255], i); } else { before.set(paper, i); data.set([20, 26, 36], i); }
+      }
+    }
+    D.unmatte(before, data, w, h, layer, [0, 0, w, h]);
+    return (x, y) => Array.from(data.slice((y * w + x) * 4, (y * w + x) * 4 + 3));
+  };
+  const onPaper = make([255, 255, 255]);
+  assert.ok(Math.max(...onPaper(10, 20)) < 45, 'the rim is dark, got ' + onPaper(10, 20));
+  assert.deepStrictEqual(onPaper(20, 20), [25, 25, 25]);
+  assert.deepStrictEqual(make([90, 120, 160])(10, 20), [140, 140, 140]);
+});

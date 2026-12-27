@@ -783,6 +783,23 @@ test('isFlatWhiteLogo and clearWhite: letters may touch the edge of a tight pict
   assert.ok(d[2 * 4 + 2] > 160, 'navy lifted, got ' + d.slice(8, 12));
 });
 
+test('unmixWhite: soft edges of a logo on white get the ink beside them and turn see-through; fills and a second ink stay (4.203, nordsee.com)', () => {
+  const w = 40, h = 10, d = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) d.set([255, 255, 255, 255], i * 4);
+  const at = (x, y) => (y * w + x) * 4;
+  for (let y = 0; y < h; y++) {
+    for (let x = 5; x < 15; x++) d.set([0, 64, 119, 255], at(x, y));
+    for (let x = 25; x < 35; x++) d.set([226, 0, 26, 255], at(x, y));
+  }
+  d.set([128, 160, 187, 255], at(4, 5)); // half navy, half white
+  A.unmixWhite(d, w, h);
+  assert.deepStrictEqual(Array.from(d.slice(at(4, 5), at(4, 5) + 3)), [0, 64, 119]);
+  assert.ok(Math.abs(d[at(4, 5) + 3] - 127) < 4, 'half see-through, got ' + d[at(4, 5) + 3]);
+  assert.deepStrictEqual(Array.from(d.slice(at(5, 5), at(5, 5) + 4)), [0, 64, 119, 255]);
+  assert.deepStrictEqual(Array.from(d.slice(at(25, 5), at(25, 5) + 4)), [226, 0, 26, 255]);
+  assert.strictEqual(d[at(20, 5) + 3], 255); // the paper itself is cleared later
+});
+
 test('isInkDot: a small round dot in the text color is a glyph, a dot of another color or a bigger disc is not (4.189, zoo.ch)', () => {
   const white = { r: 255, g: 255, b: 255, a: 1 };
   assert.strictEqual(A.isInkDot(4, 4, '9999px', white, white), true);

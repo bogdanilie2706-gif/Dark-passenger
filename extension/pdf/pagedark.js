@@ -173,6 +173,7 @@ export async function darkenPage({ data, w, h, images, shadings, fills, whites, 
     const layer = lctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
     // Outside the cut-outs' own boxes nothing is touched: keep = the solid photos there.
     DPPdfDark.blendLayer(before, data, w, h, layer, [x0, y0, x1 - x0, y1 - y0], solid, paper, false, cutouts.map((c) => c.r));
+    DPPdfDark.unmatte(before, data, w, h, layer, [x0, y0, x1 - x0, y1 - y0], solid);
   }
   info.cutouts = cutouts.length;
   info.shadows = shadows.length;

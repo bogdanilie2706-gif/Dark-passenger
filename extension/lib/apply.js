@@ -6224,6 +6224,48 @@
     return data;
   }
 
+  const UNMIX_FLAT = 0.02; // of the drawn pixels: a color this common is a fill, not a soft edge
+  const UNMIX_OFF = 30; // per channel: how far a mix may lie from the line between ink and white
+  /**
+   * Pure (4.203): the soft edges of a flat logo on white are ink mixed with white. Kept or recolored whole they are a
+   * bright, jagged outline on the dark page: they get the ink beside them and are as see-through as they were white.
+   */
+  function unmixWhite(data, w, h) {
+    const src = data.slice();
+    const white = (i) => src[i] >= FLAT_WHITE && src[i + 1] >= FLAT_WHITE && src[i + 2] >= FLAT_WHITE;
+    const counts = new Map();
+    const key = (i) => (src[i] >> 3) << 10 | (src[i + 1] >> 3) << 5 | src[i + 2] >> 3;
+    let drawn = 0;
+    for (let i = 0; i < src.length; i += 4) if (src[i + 3] && !white(i)) { drawn++; counts.set(key(i), (counts.get(key(i)) || 0) + 1); }
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (!src[i + 3] || white(i) || counts.get(key(i)) > UNMIX_FLAT * drawn) continue;
+        const c = [255 - src[i], 255 - src[i + 1], 255 - src[i + 2]];
+        let ink = -1;
+        let far = 0;
+        let share = 1;
+        let paper = false;
+        for (let v = Math.max(0, y - 2); v <= Math.min(h - 1, y + 2); v++) {
+          for (let u = Math.max(0, x - 2); u <= Math.min(w - 1, x + 2); u++) {
+            const j = (v * w + u) * 4;
+            if (!src[j + 3] || white(j)) { paper = true; continue; }
+            const d = [255 - src[j], 255 - src[j + 1], 255 - src[j + 2]];
+            const len = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            if (len <= far) continue;
+            const t = (c[0] * d[0] + c[1] * d[1] + c[2] * d[2]) / len;
+            if (t > 1 || d.some((q, k) => Math.abs(c[k] - t * q) > UNMIX_OFF)) continue;
+            far = len; ink = j; share = t;
+          }
+        }
+        if (!paper || ink < 0 || share > 0.95) continue;
+        for (let k = 0; k < 3; k++) data[i + k] = src[ink + k];
+        data[i + 3] = Math.round(src[i + 3] * share);
+      }
+    }
+    return data;
+  }
+
   // 4.63: a flat logo/wordmark drawn on opaque white (paulgraham.com's title GIF): white border,
   // mostly white paper, a few flat colors (a photo on white has many), some ink. Gets the recolored
   // copy with the white made transparent.
@@ -6404,7 +6446,7 @@
       const id = ctx.getImageData(0, 0, w, h);
       if (opts && opts.pixels) {
         if (!opts.pixels(id.data, w, h)) return false;
-      } else recolorIconPixels(id.data, opts && opts.clearWhite ? opts : { ...opts, keep: colorMarkMask(id.data, w, h) });
+      } else recolorIconPixels(opts && opts.clearWhite ? unmixWhite(id.data, w, h) : id.data, opts && opts.clearWhite ? opts : { ...opts, keep: colorMarkMask(id.data, w, h) });
       ctx.putImageData(id, 0, 0);
       url = canvas.toDataURL('image/png');
     } catch (e) {
@@ -7982,7 +8024,7 @@
   }
 
   const api = {
-    addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isCaptionMark, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
