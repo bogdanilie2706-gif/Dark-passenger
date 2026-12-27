@@ -160,6 +160,58 @@
     {
       "url": "https://startupcafe.ro/business-checkin-alex-a-lucrat-pentru-un-gigant-din-industria-anvelopelor-apoi-a-prins-curaj-sa-si-faca-propria-afacere-sfaturi-am-primit-o-groaza-dar-cel-mai-util-a-fost-apuca-te-111923",
       "label": "Business news article (sidebar titles that arrive late) · no dark theme"
+    },
+    {
+      "url": "https://flask.palletsprojects.com/en/stable/",
+      "label": "Documentation (big black logo, now light) · no dark theme"
+    },
+    {
+      "url": "https://curl.se/",
+      "label": "Command-line tool homepage (dark blue logo, now light) · no dark theme"
+    },
+    {
+      "url": "https://spark.apache.org/",
+      "label": "Data tool homepage (drawing on white paper behind the title) · no dark theme"
+    },
+    {
+      "url": "https://cassandra.apache.org/",
+      "label": "Database homepage (section dividers, gray buttons) · no dark theme"
+    },
+    {
+      "url": "https://airflow.apache.org/",
+      "label": "Workflow tool homepage (moving confetti on a canvas) · no dark theme"
+    },
+    {
+      "url": "https://www.tensorflow.org/",
+      "label": "Machine learning homepage (drawings between sections) · no dark theme"
+    },
+    {
+      "url": "https://www.samba.org/",
+      "label": "File server project, old style (header picture with the name) · no dark theme"
+    },
+    {
+      "url": "https://www.romaniafilm.ro/",
+      "label": "Romanian cinema network (header picture with the name) · no dark theme"
+    },
+    {
+      "url": "https://exercism.org/",
+      "label": "Programming exercises (pattern, logo, highlighter) · no dark theme"
+    },
+    {
+      "url": "https://www.hackerrank.com/",
+      "label": "Programming tests (moving colors behind the title) · no dark theme"
+    },
+    {
+      "url": "https://www.uipath.com/",
+      "label": "Romanian-born software company (title on a veiled drawing) · no dark theme"
+    },
+    {
+      "url": "https://wayground.com/",
+      "label": "Quizzes for schools (dark hero painted as one shape) · no dark theme"
+    },
+    {
+      "url": "https://glovoapp.com/en",
+      "label": "Food delivery (yellow hero with a wave) · no dark theme"
     }
   ],
   "ownDark": [
