@@ -292,3 +292,26 @@ test('headerPicture: a blue one stays, a light one gets dark paper and keeps its
   assert.strictEqual(A.isHeaderPicture(cs, 0, 1280, 1953, 59), false);
   assert.strictEqual(A.isHeaderPicture(cs, 0, 816, 100, 900), false);
 });
+
+test('darkPatternLayers: an inline pattern on a white sheet goes dark under the gradients (4.49, exercism.org)', () => {
+  const { darkPatternLayers } = require('../lib/apply.js');
+  const url = (svg) => 'url("data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64') + '")';
+  const sheet = "<svg xmlns='x'><rect width='100%' height='100%' fill='hsla(0,0%,100%,1)'/><path d='M0 0' stroke='hsla(259, 0%, 90%, 1)' fill='none'/></svg>";
+  const value = 'linear-gradient(red, blue), ' + url(sheet) + ', none';
+  const out = darkPatternLayers(value, () => 'rgb(10, 11, 12)');
+  assert.ok(out.startsWith('linear-gradient(red, blue), url(') && out.endsWith(', none'));
+  const svg = decodeURIComponent(out);
+  assert.ok(svg.includes('rgb(10, 11, 12)') && !svg.includes('hsla(') && svg.includes("fill='none'"), svg);
+  const loose = url("<svg><path d='M0 0' fill='#ffffff'/></svg>");
+  assert.strictEqual(darkPatternLayers(loose, () => 'red'), loose, 'no sheet: a drawing, left alone');
+});
+
+test('isMarkerStroke: a wide light stroke behind a word is paper, thin or dark lines are not (4.49, exercism.org)', () => {
+  const { isMarkerStroke } = require('../lib/apply.js');
+  const svg = { position: 'absolute', pointerEvents: 'none' };
+  const pen = { fill: 'none', stroke: 'rgb(255, 241, 118)', strokeWidth: '63.65px' };
+  assert.strictEqual(isMarkerStroke(pen, svg), true);
+  assert.strictEqual(isMarkerStroke({ ...pen, strokeWidth: '4px' }, svg), false);
+  assert.strictEqual(isMarkerStroke({ ...pen, stroke: 'rgb(63, 58, 90)' }, svg), false);
+  assert.strictEqual(isMarkerStroke(pen, { position: 'static', pointerEvents: 'auto' }), false);
+});
