@@ -318,3 +318,13 @@ test('isMarkerStroke: a wide light stroke behind a word is paper, thin or dark l
   assert.strictEqual(isMarkerStroke({ ...pen, stroke: 'rgb(63, 58, 90)' }, svg), false);
   assert.strictEqual(isMarkerStroke(pen, { position: 'static', pointerEvents: 'auto' }), false);
 });
+
+test('swapWavePixels: a wave in the color of the section beside it follows that section (4.49, glovoapp.com)', () => {
+  const { swapWavePixels } = require('../lib/apply.js');
+  const swaps = [{ from: { r: 255, g: 194, b: 68 }, to: { r: 112, g: 78, b: 0 } }, { from: { r: 255, g: 255, b: 255 }, to: { r: 28, g: 28, b: 29 } }];
+  const wave = Uint8ClampedArray.from([255, 194, 68, 255, 254, 193, 67, 255, 255, 194, 68, 120, 0, 0, 0, 0]);
+  assert.strictEqual(swapWavePixels(wave, swaps), true);
+  assert.deepStrictEqual(Array.from(wave.slice(0, 12)), [112, 78, 0, 255, 112, 78, 0, 255, 112, 78, 0, 120]);
+  assert.strictEqual(swapWavePixels(Uint8ClampedArray.from([255, 194, 68, 255, 10, 90, 200, 255, 0, 0, 0, 0]), swaps), false, 'a drawing');
+  assert.strictEqual(swapWavePixels(Uint8ClampedArray.from([255, 194, 68, 255, 255, 194, 68, 255]), swaps), false, 'no wave: full');
+});

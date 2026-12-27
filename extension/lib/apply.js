@@ -6213,6 +6213,7 @@
     }
     // A line of text drawn as a picture (goodreads.com's headline, 6.12): checked for dark ink too.
     const textShaped = !small && logoFetchAllowed(r.width, r.height) && r.width >= 2 * r.height;
+    if (!small && !textShaped && isWaveSize(r, doc.defaultView) && recolorWave(doc, img, r)) return 'recolored';
     if (!small && !textShaped) return pre ? queuePhoto(doc, img, r) : dimWhiteBoxImage(doc, img, r);
     const scale = sampleScale(img.naturalWidth, img.naturalHeight);
     const w = Math.max(1, Math.round(img.naturalWidth * scale));
@@ -6696,6 +6697,60 @@
     img.style.setProperty('background-position', 'center', 'important');
     img.style.setProperty('background-repeat', 'no-repeat', 'important');
     return true;
+  }
+
+  const WAVE_MAX_H = 260; // px
+  const WAVE_SAME = 6; // of 255, per channel
+  function isWaveSize(r, win) {
+    return !!win && r.height >= 8 && r.height <= WAVE_MAX_H && r.width >= win.innerWidth * 0.95;
+  }
+  /**
+   * Pure: a wave between two sections, painted in the color of one of them: every pixel gets that section's new color,
+   * its transparency kept. `swaps`: [{ from, to }]. False for any other picture. Unit-tested.
+   */
+  function swapWavePixels(data, swaps) {
+    const hits = swaps.map(() => 0);
+    let seen = 0;
+    let clear = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 250) { if (data[i + 3] < 20) clear++; continue; }
+      seen++;
+      const k = swaps.findIndex(({ from }) => Math.max(Math.abs(data[i] - from.r), Math.abs(data[i + 1] - from.g), Math.abs(data[i + 2] - from.b)) <= WAVE_SAME);
+      if (k >= 0) hits[k]++;
+    }
+    const best = hits.indexOf(Math.max(...hits));
+    if (!seen || clear < data.length / 4 * 0.05 || !(hits[best] >= seen * 0.98)) return false;
+    const { to } = swaps[best];
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = Math.round(to.r);
+      data[i + 1] = Math.round(to.g);
+      data[i + 2] = Math.round(to.b);
+    }
+    return true;
+  }
+  /** glovoapp.com's yellow wave under its yellow hero: it stayed bright while the hero went dark (4.49). */
+  function recolorWave(doc, img, r) {
+    const st = states.get(doc);
+    const win = doc.defaultView;
+    if (!st || isUnreadable(img.currentSrc, img.crossOrigin, doc.URL)) return false;
+    const swaps = [];
+    const add = (el) => {
+      const from = Color.parse(st.origBgCss.get(el));
+      const to = from && from.a === 1 && Color.parse(win.getComputedStyle(el).backgroundColor);
+      if (to && to.a === 1) swaps.push({ from, to });
+    };
+    for (let p = img, i = 0; p && p !== doc.body && i < 5; p = p.parentElement, i++) {
+      for (const s of [p.previousElementSibling, p.nextElementSibling]) {
+        if (!s) continue;
+        const b = s.getBoundingClientRect();
+        if (b.width >= r.width * 0.95 && Math.min(Math.abs(b.bottom - r.top), Math.abs(b.top - r.bottom)) <= 6) add(s);
+      }
+      if (p !== img) add(p);
+    }
+    if (!swaps.length) return false;
+    let done = false;
+    withPaused(() => { done = recolorIcon(doc, img, img, 0, 0, { pixels: (data) => swapWavePixels(data, swaps) }); });
+    return done;
   }
 
   /** Light chip behind a logo with dark text; the ring (box-shadow) adds no layout. */
@@ -8590,7 +8645,7 @@
   }
 
   const api = {
-    addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
