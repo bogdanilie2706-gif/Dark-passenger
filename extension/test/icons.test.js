@@ -911,15 +911,20 @@ test('isNamedLogo: a tall sidebar logo only when its class or alt says so (4.49,
   assert.strictEqual(A.isNamedLogo('a.png', 'catalogo', '', 200, 256), false);
 });
 
-test('hasFreeLettering: flat black letters on see-through paper; not outlines around colors or a shaded cut-out (4.49, Flask)', () => {
+test('letteringMask: flat black letters on see-through paper; not outlines around colors or a shaded cut-out (4.49, Flask)', () => {
   const w = 80, h = 40;
   const px = (f) => { const d = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = f(x, y); if (c) d.set(c, (y * w + x) * 4); } return d; };
   const bar = (x, y) => x > 35 && x < 75 && y > 8 && y < 32 && x % 10 < 5;
   const mark = (x, y) => x > 3 && x < 28 && y > 5 && y < 35;
-  assert.strictEqual(A.hasFreeLettering(px((x, y) => (bar(x, y) ? [0, 0, 0, 255] : mark(x, y) ? [60, 150, 170, 255] : null)), w, h), true);
+  assert.strictEqual(!!A.letteringMask(px((x, y) => (bar(x, y) ? [0, 0, 0, 255] : mark(x, y) ? [60, 150, 170, 255] : null)), w, h), true);
+  // curl.se: navy letters; only they are marked and get light
+  const navy = px((x, y) => (bar(x, y) ? [7, 53, 81, 255] : mark(x, y) ? [60, 150, 170, 255] : null));
+  assert.strictEqual(A.liftLetteringPixels(navy, w, h), true);
+  assert.ok(navy[(20 * w + 41) * 4 + 2] > 170, 'letter light');
+  assert.deepStrictEqual(Array.from(navy.slice((20 * w + 10) * 4, (20 * w + 10) * 4 + 4)), [60, 150, 170, 255]);
   // a cartoon: colored inside, black line around it
   const inside = (x, y, m) => x > 10 + m && x < 70 - m && y > 5 + m && y < 35 - m;
-  assert.strictEqual(A.hasFreeLettering(px((x, y) => (inside(x, y, 4) ? [250, 190, 60, 255] : inside(x, y, 0) ? [0, 0, 0, 255] : null)), w, h), false);
-  assert.strictEqual(A.hasFreeLettering(px((x, y) => (inside(x, y, 0) ? [x % 55, x % 55, x % 55, 255] : null)), w, h), false);
-  assert.strictEqual(A.hasFreeLettering(px((x, y) => (bar(x, y) ? [0, 0, 0, 255] : [255, 255, 255, 255])), w, h), false);
+  assert.strictEqual(!!A.letteringMask(px((x, y) => (inside(x, y, 4) ? [250, 190, 60, 255] : inside(x, y, 0) ? [0, 0, 0, 255] : null)), w, h), false);
+  assert.strictEqual(!!A.letteringMask(px((x, y) => (inside(x, y, 0) ? [x % 55, x % 55, x % 55, 255] : null)), w, h), false);
+  assert.strictEqual(!!A.letteringMask(px((x, y) => (bar(x, y) ? [0, 0, 0, 255] : [255, 255, 255, 255])), w, h), false);
 });

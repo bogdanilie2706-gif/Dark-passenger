@@ -1773,7 +1773,7 @@
                   if (t.plate) writes.push(['background-position', '0px 0px']);
                 } else if (t && t.light) {
                   bgEff = Object.assign(Color.parse(t.light), { picture: true });
-                } else if (t === undefined && (plain ? mayBePlainStrip(cs, r.width, r.height) : isRoot || r.width >= TEXTURE_MIN_BOX && r.height >= TEXTURE_MIN_BOX || mayBeStrip(cs.backgroundRepeat, r.width, r.height) ||
+                } else if (t === undefined && (plain ? mayBePlainStrip(cs, r.width, r.height) || isTextBackdrop(el, cs, r, st, win) : isRoot || r.width >= TEXTURE_MIN_BOX && r.height >= TEXTURE_MIN_BOX || mayBeStrip(cs.backgroundRepeat, r.width, r.height) ||
                   (r.width >= TITLE_BAR_MIN_W && r.height >= TITLE_BAR_MIN_H && (hasOwnText(el) || (r.height <= TITLE_BAR_MAX_H || mayBePanel(cs)) && !!el.textContent.trim())))) {
                   queueBgTexture(doc, el, cs, (css, c) => mapCached('bg', css, c, null).css, plain);
                 }
@@ -6840,50 +6840,70 @@
     return 'queued';
   }
 
-  const LETTER_MIN_SHARE = 0.04; // of the picture is ink
-  const LETTER_FREE = 0.85; // of the ink's outline borders on nothing
+  const LETTER_MIN_SHARE = 0.015; // of the picture is ink
+  const LETTER_MAX_PART = 0.12; // of the picture: a bigger flat dark shape is a thing (a phone), not a letter
+  const LETTER_L = 0.45; // OKLab L
+  const LETTER_FLAT = 0.85; // of a letter has one color
   /**
-   * Pure: a picture on see-through paper with flat black lettering standing free in it (Flask's 470 px name beside its
-   * blue mark, 4.49): unreadable on a dark page. A cartoon's black outlines border on its colors, a cut-out product has
-   * many dark shades: both stay. Unit-tested.
+   * Pure: 1 for the pixels of flat dark shapes standing free on see-through paper, letters above all, null without
+   * enough of them (Flask's 470 px name beside its blue mark, curl.se's navy one, 4.49): unreadable on a dark page. A
+   * cartoon's black outlines touch its colors and a cut-out product has many shades: not marked. Unit-tested.
    */
-  function hasFreeLettering(data, w, h) {
+  function letteringMask(data, w, h) {
     const n = w * h;
+    if (![0, w - 1, (h - 1) * w, n - 1].some((i) => data[i * 4 + 3] < 20)) return null; // most photos stop here
     let clear = 0;
+    for (let i = 0; i < n; i++) if (data[i * 4 + 3] < 20) clear++;
+    if (clear < 0.3 * n) return null;
+    const mask = new Uint8Array(n);
+    const seen = new Uint8Array(n);
     let ink = 0;
-    let flat = 0;
-    let free = 0;
-    let bound = 0;
-    if (![0, w - 1, (h - 1) * w, n - 1].some((i) => data[i * 4 + 3] < 20)) return false; // most photos stop here
-    const isInk = (i) => data[i * 4 + 3] >= 200 && Math.max(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]) < 60;
-    let first = null;
-    for (let i = 0; i < n; i++) {
-      if (data[i * 4 + 3] < 20) { clear++; continue; }
-      if (!isInk(i)) continue;
-      ink++;
-      const v = data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2];
-      if (first === null) first = v;
-      if (Math.abs(v - first) <= 24) flat++;
-      const x = i % w;
-      // Past the smooth edge: what is there three pixels on, right and down.
-      for (const [ok, step] of [[x + 3 < w, 1], [i + 3 * w < n, w], [x >= 3, -1], [i >= 3 * w, -w]]) {
-        if (!ok || isInk(i + step)) continue;
-        bound++;
-        if (data[(i + 3 * step) * 4 + 3] < 128 || isInk(i + 3 * step) || isInk(i + 2 * step)) free++;
+    for (let s0 = 0; s0 < n; s0++) {
+      if (seen[s0] || data[s0 * 4 + 3] < 51) continue;
+      const comp = [s0];
+      seen[s0] = 1;
+      const solid = [];
+      const sum = [0, 0, 0];
+      for (let q = 0; q < comp.length; q++) {
+        const i = comp[q];
+        if (data[i * 4 + 3] >= 200) {
+          solid.push(i);
+          for (let k = 0; k < 3; k++) sum[k] += data[i * 4 + k];
+        }
+        const x = i % w;
+        for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+          if (j < 0 || j >= n || seen[j] || data[j * 4 + 3] < 51) continue;
+          seen[j] = 1;
+          comp.push(j);
+        }
       }
+      const m = solid.length;
+      if (!m || comp.length > LETTER_MAX_PART * n) continue;
+      const mean = sum.map((v) => v / m);
+      if (Color.rgbToOklch({ r: mean[0], g: mean[1], b: mean[2] }).l >= LETTER_L) continue;
+      let flat = 0;
+      for (const i of solid) if (Math.abs(data[i * 4] - mean[0]) + Math.abs(data[i * 4 + 1] - mean[1]) + Math.abs(data[i * 4 + 2] - mean[2]) <= 24) flat++;
+      if (flat < LETTER_FLAT * m) continue;
+      ink += m;
+      for (const i of comp) mask[i] = 1;
     }
-    return clear >= 0.3 * n && ink >= LETTER_MIN_SHARE * n && flat >= 0.9 * ink && free >= LETTER_FREE * bound;
+    return ink >= LETTER_MIN_SHARE * n ? mask : null;
   }
 
-  /** Its black ink turned light, but not inside the colored mark; white and colors stay (Flask's white horn). In place. */
+  /** Those letters turned light, a dark color with its hue; the rest of the picture stays (Flask's white horn). In place. */
   function liftLetteringPixels(data, w, h) {
-    const keep = colorMarkMask(data, w, h);
+    const mask = letteringMask(data, w, h);
+    if (!mask) return false;
     for (let i = 0; i < w * h; i++) {
+      // The faint edge around a letter belongs to it too.
+      const near = mask[i] || (data[i * 4 + 3] && data[i * 4 + 3] < 51 && [i - 1, i + 1, i - w, i + w].some((j) => mask[j]));
+      if (!near) continue;
       const k = i * 4;
-      if (!data[k + 3] || (keep && keep[i])) continue;
-      const hi = Math.max(data[k], data[k + 1], data[k + 2]);
-      if (hi >= 128 || hi - Math.min(data[k], data[k + 1], data[k + 2]) > 24) continue;
-      for (let c = 0; c < 3; c++) data[k + c] = Math.round(240 - data[k + c] * 0.6);
+      const o = Color.rgbToOklch({ r: data[k], g: data[k + 1], b: data[k + 2], a: 1 });
+      const c = Color.oklchToRgb({ l: Math.max(INK_LIFT_MIN_L, 0.95 - o.l * 0.5), c: Math.min(o.c, INK_LIFT_MAX_C), h: o.h });
+      data[k] = Math.max(0, Math.min(255, Math.round(c.r)));
+      data[k + 1] = Math.max(0, Math.min(255, Math.round(c.g)));
+      data[k + 2] = Math.max(0, Math.min(255, Math.round(c.b)));
     }
     return true;
   }
@@ -6894,7 +6914,7 @@
     let dark = 0;
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 3] < 20) clear++;
-      else if (Math.max(data[i], data[i + 1], data[i + 2]) < 60) dark++;
+      else if (Math.max(data[i], data[i + 1], data[i + 2]) < 110) dark++;
     }
     if (clear < 0.25 * w * h || dark < 0.5 * LETTER_MIN_SHARE * w * h) return false;
     const k = LETTER_SAMPLE / Math.max(w, h);
@@ -6905,7 +6925,7 @@
     canvas.height = H;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(img, 0, 0, W, H);
-    return hasFreeLettering(ctx.getImageData(0, 0, W, H).data, W, H);
+    return !!letteringMask(ctx.getImageData(0, 0, W, H).data, W, H);
   }
 
   /** Pure: a wide, low strip (a line of lettering), not a diagram. */
@@ -7421,6 +7441,61 @@
     ctx.putImageData(id, 0, 0);
     return cv.toDataURL('image/png');
   }
+  const PAPER_MAX_AREA = 1500000;
+  const PAPER_WHITE_SHARE = 0.4;
+  const PAPER_GRAY_SHARE = 0.03; // more dark gray than this: a photo
+  /**
+   * Pure: a drawing on white paper (spark.apache.org's waves behind its headline, a JPEG): the white is taken out of
+   * every pixel and what is left is laid over `base`. False (nothing changed) for anything else. Unit-tested.
+   */
+  function darkenPaperPixels(data, base) {
+    const n = Math.floor(data.length / 4);
+    const step = Math.max(1, Math.floor(n / 20000));
+    let seen = 0;
+    let white = 0;
+    let gray = 0;
+    for (let i = 0; i < n; i += step) {
+      const k = i * 4;
+      if (data[k + 3] < 250) return false;
+      const lo = Math.min(data[k], data[k + 1], data[k + 2]);
+      const hi = Math.max(data[k], data[k + 1], data[k + 2]);
+      seen++;
+      if (lo >= 245) white++;
+      else if (hi < 150 && hi - lo < 40) gray++;
+    }
+    if (!seen || white < PAPER_WHITE_SHARE * seen || gray > PAPER_GRAY_SHARE * seen) return false;
+    for (let k = 0; k < n * 4; k += 4) {
+      const lo = Math.min(data[k], data[k + 1], data[k + 2]); // the share of white in it
+      data[k] = data[k] - lo + (base.r * lo) / 255;
+      data[k + 1] = data[k + 1] - lo + (base.g * lo) / 255;
+      data[k + 2] = data[k + 2] - lo + (base.b * lo) / 255;
+    }
+    return true;
+  }
+  function darkPaper(doc, src, w, h, mapBg) {
+    if (!(w > 0 && h > 0) || w * h > PAPER_MAX_AREA) return null;
+    const white = { r: 255, g: 255, b: 255, a: 1 };
+    const base = Color.parse(mapBg(Color.toCss(white), white));
+    if (!base) return null;
+    const c = doc.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0);
+    const id = ctx.getImageData(0, 0, w, h);
+    if (!darkenPaperPixels(id.data, base)) return null;
+    ctx.putImageData(id, 0, 0);
+    return c.toDataURL('image/png');
+  }
+  /** An empty layer with a picture, laid behind the dark texts of the block after it. */
+  function isTextBackdrop(el, cs, r, st, win) {
+    if (cs.position !== 'absolute' || el.childElementCount || r.width < 600 || r.height < 200) return false;
+    const next = el.nextElementSibling;
+    if (!next || !next.textContent.trim()) return false;
+    const b = next.getBoundingClientRect();
+    if (Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top) < 0.5 * b.height || lightTextIn(next, win, st.textColor)) return false;
+    return true;
+  }
   /** The dark copy (data address) of a light strip, or null. */
   function darkStrip(doc, src, w, h, mapBg) {
     const c = doc.createElement('canvas');
@@ -7480,6 +7555,8 @@
           if (own) return finish({ strip: own, map });
           if (small && box.h > TITLE_BAR_MAX_H && !hasOwnText(el)) return finish(false); // looked at for that only
           if (plain) {
+            const paper = !sprite && isTextBackdrop(el, cs, el.getBoundingClientRect(), getState(doc), doc.defaultView) ? darkPaper(doc, src, sw, sh, mapBg) : null;
+            if (paper) return finish({ strip: paper, map });
             if (!whole) notStrips.add(abs.href);
             return finish(false);
           }
@@ -8290,7 +8367,7 @@
 
   const api = {
     addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isLightShapePixels, hasFreeLettering, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 

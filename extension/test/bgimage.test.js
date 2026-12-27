@@ -235,3 +235,15 @@ test('isLightShapePixels: a pale see-through shape on nothing; not a photo cut-o
   assert.strictEqual(isLightShapePixels(px((i) => (i < 240 ? [i, 200, 200, 255] : [0, 0, 0, 0]))), false);
   assert.strictEqual(isLightShapePixels(px((i) => (i < 240 ? [20, 40, 90, 255] : [0, 0, 0, 0]))), false);
 });
+
+test('darkenPaperPixels: the white of a drawing on paper gets dark, its colors stay; a photo is left alone (4.49, Spark)', () => {
+  const make = (f) => { const d = new Uint8ClampedArray(400); for (let i = 0; i < 100; i++) d.set([...f(i), 255], i * 4); return d; };
+  const base = { r: 20, g: 24, b: 30 };
+  const waves = make((i) => (i < 60 ? [255, 255, 255] : [60, 140, 220]));
+  assert.strictEqual(A.darkenPaperPixels(waves, base), true);
+  assert.deepStrictEqual(Array.from(waves.slice(0, 3)), [20, 24, 30]);
+  assert.ok(waves[242] > 140 && waves[240] < 30, 'still blue');
+  const photo = make((i) => (i < 60 ? [255, 255, 255] : [90, 85, 80]));
+  assert.strictEqual(A.darkenPaperPixels(photo, base), false);
+  assert.strictEqual(photo[0], 255);
+});
