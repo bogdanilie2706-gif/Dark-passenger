@@ -70,24 +70,8 @@
       "label": "Romanian news (dense headlines, photos, colored bars) · no dark theme"
     },
     {
-      "url": "https://www.lego.com/en-us",
-      "label": "Toy shop (bright colored cards, yellow bar) · no dark theme"
-    },
-    {
-      "url": "https://www.healthline.com/",
-      "label": "Health articles (soft pastel blocks, drawings) · no dark theme"
-    },
-    {
       "url": "https://www.trekbikes.com/us/en_US/",
       "label": "Bicycle shop (large product photos on white) · no dark theme"
-    },
-    {
-      "url": "https://www.ted.com/",
-      "label": "Talks (video covers, red brand) · no dark theme"
-    },
-    {
-      "url": "https://www.wikihow.com/Main-Page",
-      "label": "Illustrated how-to guides (drawings, green brand) · no dark theme"
     },
     {
       "url": "https://www.garmin.com/en-US/",
@@ -98,16 +82,8 @@
       "label": "Uffizi museum (black headline on a darkened painting) · no dark theme"
     },
     {
-      "url": "https://www.nivea.com/",
-      "label": "Skin care brand (logo disc turned pale) · no dark theme"
-    },
-    {
       "url": "https://www.specialized.com/us/en",
       "label": "Bicycle maker (see-through button on the hero photo was gray on gray) · no dark theme"
-    },
-    {
-      "url": "https://www.edecon.ro/",
-      "label": "Romanian site (title bars on a light picture were hard to read) · no dark theme"
     },
     {
       "url": "https://mariadb.org/",
@@ -120,10 +96,6 @@
     {
       "url": "https://www.miele.com/",
       "label": "Home appliances (red logo had turned pink) · no dark theme"
-    },
-    {
-      "url": "https://www.embl.org/",
-      "label": "Research laboratory (its logo had disappeared) · no dark theme"
     },
     {
       "url": "https://www.nordsee.com/",
@@ -164,16 +136,36 @@
     {
       "url": "https://www.nemira.ro/",
       "label": "Bookshop (book covers, red banner, falling snow) · no dark theme"
+    },
+    {
+      "url": "https://ing.ro/persoane-fizice/credite/ing-credit-pentru-investitii-imobiliare-cu-garantie-ipotecara",
+      "label": "Bank page (logo, orange banner, dark footer) · no dark theme"
+    },
+    {
+      "url": "https://ziare.com/emisiuni/ziare-com-fara-filtru-cu-alice-stroescu/fara-filtru-ep-126-aur-vrea-sa-darame-guvernul-dar-nu-are-destule-semnaturi-568.html",
+      "label": "News article (many small titles) · no dark theme"
+    },
+    {
+      "url": "https://commission.europa.eu/index_en",
+      "label": "Government portal (icons on pale circles, blue banner) · no dark theme"
+    },
+    {
+      "url": "https://www.nasa.gov/",
+      "label": "Space agency (photos, white text on dark) · no dark theme"
+    },
+    {
+      "url": "https://www.harvard.edu/",
+      "label": "University (big photos, crimson, white text) · no dark theme"
+    },
+    {
+      "url": "https://startupcafe.ro/business-checkin-alex-a-lucrat-pentru-un-gigant-din-industria-anvelopelor-apoi-a-prins-curaj-sa-si-faca-propria-afacere-sfaturi-am-primit-o-groaza-dar-cel-mai-util-a-fost-apuca-te-111923",
+      "label": "Business news article (sidebar titles that arrive late) · no dark theme"
     }
   ],
   "ownDark": [
     {
       "url": "https://tailwindcss.com/",
       "label": "CSS framework site (gradients, cards, code) · has its own dark theme"
-    },
-    {
-      "url": "https://www.sanity.io/",
-      "label": "Content platform (dense design) · has its own dark theme"
     }
   ]
 }
