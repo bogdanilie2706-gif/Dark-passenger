@@ -1,8 +1,8 @@
 {
   "_comment": "Public, freely licensed PDFs with hard designs, for the review report. commons = file name on Wikimedia Commons. pages = pages shown in the report.",
   "pdfs": [
-    {"id": "emotions-deck", "commons": "Presentation Understand Emotions. Be Resilient to Disinformation Wikimania 09.08.2024.pdf", "license": "CC BY 4.0", "label": "Conference slide deck", "pages": [1,8]},
-    {"id": "keynote-tech", "commons": "Keynote - Victoria Coleman at WMTechConf Oct 2018.pdf", "license": "CC BY-SA 4.0", "label": "Keynote slide deck", "pages": [6]},
+    {"id": "emotions-deck", "commons": "Presentation Understand Emotions. Be Resilient to Disinformation Wikimania 09.08.2024.pdf", "license": "CC BY 4.0", "label": "Conference slide deck", "pages": [1,3,8]},
+    {"id": "keynote-tech", "commons": "Keynote - Victoria Coleman at WMTechConf Oct 2018.pdf", "license": "CC BY-SA 4.0", "label": "Keynote slide deck", "pages": [6,15]},
     {"id": "bob-deck", "commons": "2026-03 BOB conference digital sovereignty.pdf", "license": "CC BY-SA 4.0", "label": "Conference slide deck", "pages": [2,9,13]},
     {"id": "fda-infographic", "commons": "FDA’s Updated “Healthy” Claim Definition infographic.pdf", "license": "Public domain", "label": "Infographic", "pages": [1]},
     {"id": "ch-report", "commons": "Wikimedia CH-Annual Report 2024-Overview.pdf", "license": "CC BY 4.0", "label": "Designed annual report", "pages": [16,22]},

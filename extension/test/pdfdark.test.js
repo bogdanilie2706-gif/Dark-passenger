@@ -430,3 +430,42 @@ test('a clipped picture covers only what the page shows of it (7.44)', () => {
   const list = { fnArray: [1, 4, 5, 3, 6, 2, 3, 6], argsArray: [null, null, [0, [], [360, 0, 720, 405]], [414, 0, 0, 438, 306, 0], ['a'], null, [10, 0, 0, 10, 0, 0], ['b']] };
   assert.deepStrictEqual(D.imageRects(list, OPS), [[360, 0, 720, 405], [0, 0, 10, 10]]);
 });
+
+test('a blurred photo on white is not a flat graphic, a drawing is (7.45)', () => {
+  const w = 200; const h = 200;
+  const page = (draw) => {
+    const data = new Uint8ClampedArray(w * h * 4).fill(255);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) data.set(draw(x, y), (y * w + x) * 4);
+    return data;
+  };
+  const photo = page((x, y) => [60 + x * 0.8 + (y % 2), 90 + y * 0.6, 200 - x * 0.7, 255].map(Math.round));
+  const colors = Array.from({ length: 12 }, (_, i) => [20 + 18 * i, 200 - 14 * i, (i * 67) % 220, 255]);
+  const drawing = page((x, y) => colors[(Math.floor(x / 50) + 4 * Math.floor(y / 67)) % 12]);
+  assert.strictEqual(D.isFlatGraphic(photo, w, h, [0, 0, w, h]), false);
+  assert.strictEqual(D.isFlatGraphic(drawing, w, h, [0, 0, w, h]), true);
+});
+
+test('a photo on a dark panel does not count in how dark the panel is (7.45)', () => {
+  const w = 100; const h = 100;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let p = 0; p < w * h; p++) data.set(p < w * 60 ? [240, 180, 160, 255] : [0, 0, 0, 255], p * 4);
+  assert.ok(D.darkShare(data, w, h, [0, 0, w, h], 0.45) < 0.5);
+  assert.strictEqual(D.darkShare(data, w, h, [0, 0, w, h], 0.45, [[0, 0, w, 60]]), 1);
+});
+
+test('the hole of a letter in a logo is paper, a white sign on a button is not (7.45)', () => {
+  const w = 160; const h = 60;
+  const blue = [14, 52, 100];
+  const draw = (paint) => { const d = new Uint8ClampedArray(w * h * 4).fill(255); for (let p = 0; p < w * h; p++) if (paint(p % w, Math.floor(p / w))) d.set(blue, p * 4); return d; };
+  const comp = (x0, y0, x1, y1) => { const c = []; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) c.push(y * w + x); return c; };
+  const inBox = (x, y, b) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+  const o = (x, y, at) => inBox(x, y, [at, 10, at + 27, 45]) && !inBox(x, y, [at + 9, 19, at + 18, 36]);
+  const hole = [29, 19, 38, 36];
+  const word = draw((x, y) => o(x, y, 20) || inBox(x, y, [56, 10, 64, 45])); // O I
+  assert.strictEqual(D.isLetterHole(word, w, h, comp(...hole), hole, blue), true);
+  const buttons = draw((x, y) => o(x, y, 20) || o(x, y, 60)); // two buttons, a white sign on each
+  assert.strictEqual(D.isLetterHole(buttons, w, h, comp(...hole), hole, blue), false);
+  const sign = [32, 22, 35, 33]; // a thin 1 on a wide button beside a letter
+  const badge = draw((x, y) => (inBox(x, y, [14, 8, 53, 47]) && !inBox(x, y, sign)) || inBox(x, y, [60, 10, 68, 45]));
+  assert.strictEqual(D.isLetterHole(badge, w, h, comp(...sign), sign, blue), false);
+});

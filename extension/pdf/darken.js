@@ -292,7 +292,8 @@
   }
 
   /** Share of a pixel box's samples (~40x40 grid) whose OKLab L is below `maxL`. */
-  function darkShare(data, w, h, box, maxL) {
+  // `except`: boxes that do not count (photos lying on a dark panel, 7.45).
+  function darkShare(data, w, h, box, maxL, except = []) {
     const x0 = Math.max(0, Math.floor(box[0]));
     const y0 = Math.max(0, Math.floor(box[1]));
     const x1 = Math.min(w, Math.ceil(box[2]));
@@ -304,6 +305,7 @@
     let n = 0;
     for (let y = y0; y < y1; y += sy) {
       for (let x = x0; x < x1; x += sx) {
+        if (except.some((r) => x >= r[0] - 1 && x <= r[2] + 1 && y >= r[1] - 1 && y <= r[3] + 1)) continue;
         const i = (y * w + x) * 4;
         if (rgbToOklab(data[i], data[i + 1], data[i + 2])[0] < maxL) dark++;
         n++;
@@ -420,6 +422,9 @@
   const FLAT_TOP_BINS = 8;
   const FLAT_TOP_SHARE = 0.85;
   const FLAT_SMOOTH_SHARE = 0.6; // or: most colored samples equal their neighbors (a drawing with many flat colors, 7.20)
+  // A soft, blurred photo is as smooth as a drawing, but its colors never repeat exactly (7.45).
+  const FLAT_EXACT_SHARE = 0.4; // of the colored samples equal both neighbors exactly
+  const FLAT_TOP20_SHARE = 0.3; // ... or are one of the 20 most common exact colors
   function isFlatGraphic(data, w, h, box) {
     const x0 = Math.max(0, Math.floor(box[0]));
     const y0 = Math.max(0, Math.floor(box[1]));
@@ -444,6 +449,9 @@
     let n = 0;
     let colored = 0;
     let smooth = 0; // colored samples equal to both next neighbors
+    let exact = 0; // ... to the last bit
+    const shades = new Map(); // exact colors of the colored samples
+    const same = (i, j) => data[i] === data[j] && data[i + 1] === data[j + 1] && data[i + 2] === data[j + 2];
     let half = 0; // ... to at least one
     let whites = 0;
     let whiteSmooth = 0;
@@ -465,8 +473,13 @@
           if (h1 && v1) whiteSmooth++;
         } else {
           colored++;
-          if (h1 && v1) smooth++;
+          if (h1 && v1) {
+            smooth++;
+            if ((x + 1 >= x1 || same(i, i + 4)) && (y + 1 >= y1 || same(i, i + w * 4))) exact++;
+          }
           if (h1 || v1) half++;
+          const c = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+          shades.set(c, (shades.get(c) || 0) + 1);
         }
       }
     }
@@ -476,7 +489,11 @@
     // Thin lines on see-through paper (a slide's connector arrows): what shows is the slide itself.
     if (topShare >= FLAT_TOP_SHARE && (smooth + whiteSmooth) / n >= 0.8 && sumL / n > 110) return true;
     if (whiteEdge < FLAT_EDGE_WHITE) return false;
-    if (topShare >= FLAT_TOP_SHARE || smooth >= FLAT_SMOOTH_SHARE * colored) return true;
+    if (topShare >= FLAT_TOP_SHARE) return true;
+    if (smooth >= FLAT_SMOOTH_SHARE * colored) {
+      const top20 = [...shades.values()].sort((a, b) => b - a).slice(0, 20).reduce((a, b) => a + b, 0);
+      if (exact >= FLAT_EXACT_SHARE * colored || top20 >= FLAT_TOP20_SHARE * colored) return true;
+    }
     // Detailed diagrams on white: mostly paper, the rest partly flat or few colors.
     const paperShare = whites / n;
     return whiteEdge >= 0.9 && ((paperShare >= 0.6 && half >= 0.5 * colored) || (paperShare >= 0.75 && topShare >= 0.8));
@@ -706,6 +723,105 @@
   const HOLE_SHARE = 0.8; // of a white drawing beside small colored areas: the hole of a bold letter
   const HOLE_REACH = 6; // times thin: how far outside a letter its hole's color is looked for
   const PALE_BOX = 200; // RGB, its lowest channel
+  /**
+   * Is this white spot the inside of a letter (the hole of an O in a logo or a title), not a white sign on
+   * a colored button (7.45)? It is solid, a thin stroke of the color runs around it with paper right behind,
+   * and next to it stands another letter of that color and height that carries no white sign itself.
+   * comp: its pixels, box: [x0, y0, x1, y1] (inclusive), C: the color around it.
+   */
+  const HOLE_STROKE = 1.3; // of the spot's longer side: the stroke around it is thinner
+  function isLetterHole(src, w, h, comp, box, C) {
+    const [x0, y0, x1, y1] = box;
+    const bw = x1 - x0 + 1;
+    const bh = y1 - y0 + 1;
+    if (comp.length < 0.4 * bw * bh) return false;
+    const rows = new Map();
+    for (const p of comp) {
+      const y = Math.floor(p / w);
+      const x = p - y * w;
+      const r = rows.get(y);
+      if (!r) rows.set(y, [x, x, 1]); else { r[0] = Math.min(r[0], x); r[1] = Math.max(r[1], x); r[2]++; }
+    }
+    let broken = 0;
+    for (const r of rows.values()) if (r[2] < r[1] - r[0] + 1) broken++;
+    if (broken > 0.15 * rows.size) return false; // a ring, a digit
+    const isC = (p) => Math.abs(src[p * 4] - C[0]) + Math.abs(src[p * 4 + 1] - C[1]) + Math.abs(src[p * 4 + 2] - C[2]) <= 60;
+    const pale = (p) => Math.min(src[p * 4], src[p * 4 + 1], src[p * 4 + 2]) >= PALE_BOX;
+    const cx = Math.round((x0 + x1) / 2);
+    const cy = Math.round((y0 + y1) / 2);
+    const most = HOLE_STROKE * Math.max(bw, bh) + 3;
+    // How far the color goes on from the spot's edge until paper shows; 0: too far, or no paper.
+    const through = (x, y, dx, dy) => {
+      let seen = false;
+      for (let k = 1; k <= most; k++) {
+        x += dx; y += dy;
+        if (x < 0 || y < 0 || x >= w || y >= h) return 0;
+        const p = y * w + x;
+        if (isC(p)) seen = true; else if (seen && pale(p)) return k;
+      }
+      return 0;
+    };
+    const mid = rows.get(cy) || [x0, x1];
+    const left = through(mid[0], cy, -1, 0);
+    const right = through(mid[1], cy, 1, 0);
+    const up = through(cx, y0, 0, -1);
+    const down = through(cx, y1, 0, 1);
+    if (!left || !right || !up || !down) return false;
+    const top = y0 - up;
+    const bottom = y1 + down;
+    const tall = bottom - top;
+    // One shape of the color from this pixel: does it look like a letter beside this one?
+    const letter = (start) => {
+      const seen = new Set([start]);
+      const list = [start];
+      let a0 = w, a1 = 0, b0 = h, b1 = 0;
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        const x = p % w;
+        const y = (p - x) / w;
+        a0 = Math.min(a0, x); a1 = Math.max(a1, x); b0 = Math.min(b0, y); b1 = Math.max(b1, y);
+        if (b1 - b0 > 2 * tall || a1 - a0 > 2.5 * tall) return false;
+        for (const [q, ok] of [[p - 1, x > 0], [p + 1, x < w - 1], [p - w, y > 0], [p + w, y < h - 1]]) if (ok && !seen.has(q) && isC(q)) { seen.add(q); list.push(q); }
+      }
+      if (b1 - b0 < 0.55 * tall || b1 - b0 > 1.7 * tall) return false;
+      // white inside it, cut off from the paper around it?
+      const W = a1 - a0 + 3;
+      const H = b1 - b0 + 3;
+      const out = new Uint8Array(W * H);
+      const todo = [0];
+      out[0] = 1;
+      while (todo.length) {
+        const q = todo.pop();
+        const x = q % W;
+        const y = (q - x) / W;
+        for (const [n, ok] of [[q - 1, x > 0], [q + 1, x < W - 1], [q - W, y > 0], [q + W, y < H - 1]]) {
+          if (!ok || out[n]) continue;
+          const nx = (n % W) + a0 - 1;
+          const ny = Math.floor(n / W) + b0 - 1;
+          if (seen.has(ny * w + nx)) continue;
+          out[n] = 1;
+          todo.push(n);
+        }
+      }
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) if (!out[y * W + x] && pale((y + b0 - 1) * w + x + a0 - 1)) return false;
+      return true;
+    };
+    for (const [from, dir] of [[mid[0] - left, -1], [mid[1] + right, 1]]) {
+      const tried = [];
+      for (let k = 0; k <= 2 * tall; k += 2) {
+        const x = from + dir * k;
+        if (x < 0 || x >= w) break;
+        for (const y of [cy, Math.round((cy + bottom) / 2), Math.round((cy + top) / 2)]) {
+          const p = y * w + x;
+          if (y < 0 || y >= h || !isC(p) || tried.some((q) => Math.abs((q % w) - x) < 5)) continue;
+          tried.push(p);
+          if (letter(p)) return true;
+        }
+        if (tried.length > 8) break;
+      }
+    }
+    return false;
+  }
   const LETTER_PX = 12; // white pixels that make a label
   const GRAY_FILL_L = [0.35, 0.88]; // a big gray fill in this range can carry white letters like a colored one (7.42)
   const GRAY_FILL_RGB = [60, 216]; // about the same range, as RGB
@@ -969,7 +1085,13 @@
         const two = [...beside].filter((e) => e[1] >= 0.25 * n);
         gap = two.length === 2 && diff(first[two[0][0]], first[two[1][0]]) > FLAT_STEP;
       }
-      if (paper || gap || inLetter > HOLE_SHARE * n || x1 - x0 > label || y1 - y0 > label) for (let k = 0; k < n; k++) white[stack[k]] = 2;
+      let off = paper || gap || inLetter > HOLE_SHARE * n || x1 - x0 > label || y1 - y0 > label;
+      if (!off && n >= 4) {
+        const by = near[stack[0]];
+        const c = by >= 0 && kind[by] === 2 && means[area[by]];
+        off = !!c && isLetterHole(data, w, h, stack.slice(0, n), [x0, y0, x1, y1], c);
+      }
+      if (off) for (let k = 0; k < n; k++) white[stack[k]] = 2;
     }
     // 6. a fill that carries white letters keeps its designed color: raised, it would drown them.
     const letters = new Int32Array(areas + 1);
@@ -2105,7 +2227,7 @@
         const i = (y * w + x) * 4;
         if (along(i) >= 0.15 && data[i] + data[i + 1] + data[i + 2] < (pale ? before[i] + before[i + 1] + before[i + 2] - 120 : Math.min(3 * 160, fillSum - 60))) dark++;
       }
-      if (dark < 2) continue;
+      if (dark < 2 || isLetterHole(before, w, h, comp, [x0, y0, x1, y1], C)) continue;
       // restore the shape and its edge (pixels between the fill and white)
       for (let y = Math.max(0, y0 - 2); y <= Math.min(h - 1, y1 + 2); y++) for (let x = Math.max(0, x0 - 2); x <= Math.min(w - 1, x1 + 2); x++) {
         const i = (y * w + x) * 4;
@@ -2117,7 +2239,7 @@
     return kept;
   }
 
-  const api = { keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
+  const api = { keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isLetterHole, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DPPdfDark = api;
 })(typeof self !== 'undefined' ? self : this);

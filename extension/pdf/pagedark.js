@@ -111,7 +111,9 @@ export async function darkenPage({ data, w, h, images, shadings, fills, whites, 
     const band = r[2] - r[0] >= BAND_WIDTH * w && r[3] - r[1] >= BAND_MIN_HEIGHT * h;
     if (area < SHADING_MIN_AREA * pageArea && !band) continue;
     if (skip.some((s) => s[0] <= r[0] && s[1] <= r[1] && s[2] >= r[2] && s[3] >= r[3])) continue;
-    if (DPPdfDark.darkShare(data, w, h, r, SHADING_DARK_L) < (band ? BAND_DARK_SHARE : FILL_DARK_SHARE)) continue;
+    // With a photo on it, the text takes more of what is left (7.45).
+    const onPanel = photos.filter((s) => s[0] >= r[0] - 2 && s[2] <= r[2] + 2 && s[1] >= r[1] - 2 && s[3] <= r[3] + 2 && (s[2] - s[0]) * (s[3] - s[1]) >= 0.3 * area && (s[2] - s[0]) * (s[3] - s[1]) <= 0.8 * area);
+    if (DPPdfDark.darkShare(data, w, h, r, SHADING_DARK_L, onPanel) < (band || onPanel.length ? BAND_DARK_SHARE : FILL_DARK_SHARE)) continue;
     const lab = DPPdfDark.meanLab(data, w, h, r);
     if (lab && area >= SHADING_MIN_AREA * pageArea) { for (let i = 0; i < 3; i++) tone[i] += lab[i] * area; toneW += area; }
     skip.push(r);
