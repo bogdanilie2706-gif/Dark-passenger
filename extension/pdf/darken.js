@@ -607,6 +607,34 @@
   }
 
   /**
+   * Shaded lettering on the page's own paper (the title of an ad, 7.48): a gray picture with much white in it, and a
+   * line of the page's text runs over its lower or upper edge, on white. A photo ends in a straight frame there.
+   */
+  const OVERWRITTEN_WHITE = 0.3; // of the picture
+  function isOverwrittenPaper(data, w, h, box, runs) {
+    const [x0, y0, x1, y1] = [Math.max(0, Math.floor(box[0])), Math.max(0, Math.floor(box[1])), Math.min(w, Math.ceil(box[2])), Math.min(h, Math.ceil(box[3]))];
+    const white = (x, y) => { const i = (y * w + x) * 4; return Math.min(data[i], data[i + 1], data[i + 2]) >= 245; };
+    // Beside the letters, a little above and below the edge.
+    const paperAt = (r, y) => {
+      let c = 0, n = 0;
+      for (let x = Math.max(x0, Math.floor(r[0])); x < Math.min(x1, r[2]); x++) for (const v of [y - 2, y + 1]) if (v >= 0 && v < h) { n++; if (white(x, v)) c++; }
+      return n >= 20 && c >= 0.3 * n;
+    };
+    const crossed = runs.some((r) => r[0] >= x0 && r[2] <= x1 && [y0, y1].some((y) => r[1] < y - 1 && r[3] > y + 1 && paperAt(r, y)));
+    if (!crossed) return false;
+    let n = 0, whites = 0;
+    for (let y = y0; y < y1; y += 2) {
+      for (let x = x0; x < x1; x += 2) {
+        const i = (y * w + x) * 4;
+        n++;
+        if (white(x, y)) whites++;
+        else if (Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) > 16) return false;
+      }
+    }
+    return whites >= OVERWRITTEN_WHITE * n;
+  }
+
+  /**
    * The whole page drawn as one light picture (an infographic) under the page's text: it is the page, and
    * is darkened like one. Photos, maps with shading and scans have far fewer smooth places.
    */
@@ -2415,7 +2443,7 @@
     return kept;
   }
 
-  const api = { unmatte, withLightness, scanPicture, keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, isOnVividFill, isGrayLabel, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isLetterHole, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
+  const api = { unmatte, isOverwrittenPaper, withLightness, scanPicture, keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, isOnVividFill, isGrayLabel, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isLetterHole, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DPPdfDark = api;
 })(typeof self !== 'undefined' ? self : this);

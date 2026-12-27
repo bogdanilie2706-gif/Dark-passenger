@@ -559,3 +559,18 @@ test('unmatte: white mixed into the outline of a cut-out becomes the dark page; 
   assert.deepStrictEqual(onPaper(20, 20), [25, 25, 25]);
   assert.deepStrictEqual(make([90, 120, 160])(10, 20), [140, 140, 140]);
 });
+
+test('isOverwrittenPaper: a gray picture whose white runs under a text line at its edge is paper; a photo or a line beside it is not (7.48, river guide)', () => {
+  const w = 200, h = 100, box = [20, 10, 180, 50];
+  const page = (inside) => {
+    const d = new Uint8ClampedArray(w * h * 4).fill(255);
+    for (let y = 10; y < 50; y++) for (let x = 20; x < 180; x++) { const c = inside(x, y); if (c) d.set([...c, 255], (y * w + x) * 4); }
+    return d;
+  };
+  const letters = page((x, y) => (y < 38 && x % 8 < 4 ? [60 + y * 3, 60 + y * 3, 60 + y * 3] : null));
+  const across = [[60, 44, 140, 56]];
+  assert.strictEqual(D.isOverwrittenPaper(letters, w, h, box, across), true);
+  assert.strictEqual(D.isOverwrittenPaper(letters, w, h, box, [[60, 54, 140, 66]]), false);
+  assert.strictEqual(D.isOverwrittenPaper(page((x, y) => [90 + (x % 50), 90 + (x % 50), 90 + (x % 50)]), w, h, box, across), false);
+  assert.strictEqual(D.isOverwrittenPaper(page((x, y) => (y < 38 && x % 8 < 4 ? [200, 60, 40] : null)), w, h, box, across), false);
+});

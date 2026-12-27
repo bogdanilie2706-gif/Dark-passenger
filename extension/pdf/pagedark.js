@@ -73,7 +73,7 @@ export async function darkenPage({ data, w, h, images, shadings, fills, whites, 
     if (!layered && DPPdfDark.isPaleBackdrop(data, w, h, r, textBoxes, later())) {
       flat++;
       backdrops.push({ r, over: later() });
-    } else if ((DPPdfDark.isFlatGraphic(...look) && !DPPdfDark.isQrCode(...look)) || (!layered && DPPdfDark.isPageDrawing(data, w, h, r, textBoxes))) flat++;
+    } else if ((DPPdfDark.isFlatGraphic(...look) && !DPPdfDark.isQrCode(...look)) || (!layered && (DPPdfDark.isPageDrawing(data, w, h, r, textBoxes) || DPPdfDark.isOverwrittenPaper(data, w, h, r, textBoxes)))) flat++;
     else if ((parts = layered ? null : DPPdfDark.pagePhotos(data, w, h, d.box, textBoxes))) {
       flat++;
       for (const p of parts) {
