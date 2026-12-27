@@ -570,6 +570,16 @@
     return M.contrast(other, bgArr) > M.contrast(out, bgArr) ? other : out;
   }
 
+  // White letters on a dark ground stay white: designers keep them at OKLab L 0.98 (median of 77 sites, 3 of 4 above
+  // 0.86). The learned color of white can be a gray that only just passes 4.5:1 (menus of nasa.gov and mit.edu).
+  const WHITE_FLOOR_L = 0.88;
+  function keepWhite(rgb, light, bg) {
+    if (M.rgbToOklab([light.r, light.g, light.b])[0] < 0.93) return rgb;
+    const [L, a, b] = M.rgbToOklab(rgb);
+    if (L >= WHITE_FLOOR_L || L <= M.rgbToOklab([bg.r, bg.g, bg.b])[0]) return rgb;
+    return oklchClamp(WHITE_FLOOR_L, Math.hypot(a, b), Math.atan2(b, a));
+  }
+
   /** Contrast target for text: ctx.body marks long paragraph text (set by apply.js). */
   function textTarget(ctx) {
     return ctx && ctx.body ? BODY_CONTRAST : MIN_CONTRAST;
@@ -693,7 +703,7 @@
           const t = accentTarget(ctx);
           rgb = darkenAccentText(ensureContrast(rgb, ctx.bg, t), ctx.bg, t);
         } else {
-          rgb = ensureContrast(rgb, ctx.bg, target);
+          rgb = keepWhite(ensureContrast(rgb, ctx.bg, target), rgba, ctx.bg);
         }
       }
       return { r: rgb[0], g: rgb[1], b: rgb[2], a };

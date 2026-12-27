@@ -331,3 +331,19 @@ test('isCopiedColor: our colors on a copied element go, the page\'s own and our 
   assert.strictEqual(A.isCopiedColor('color', 'red', '', ''), false);
   assert.strictEqual(A.isCopiedColor('width', '10px', 'important', ''), false);
 });
+
+test('turnPainted: a filter that paints dark gets its lightness turned, others are left alone (rte.ie)', () => {
+  assert.strictEqual(A.turnPainted('brightness(0)'), 'brightness(0) invert(0.9) hue-rotate(180deg)');
+  for (const f of ['none', '', 'brightness(0) invert(1)', 'blur(2px)', 'grayscale(1)']) assert.strictEqual(A.turnPainted(f), '', f);
+});
+
+test('isTrianglePath: one closed triangle (cam.ac.uk), not a box or a curve', () => {
+  assert.ok(A.isTrianglePath('M72.5,72.5H0L72.5,0V72.5z'));
+  assert.ok(A.isTrianglePath('M0,0l72.5,72.5H0V0z'));
+  for (const d of ['M0,0H10V10H0V0z', 'M0 0c1 1 2 2 3 3z', 'M0,0L5,5', '', null]) assert.ok(!A.isTrianglePath(d), String(d));
+});
+
+test('keepsBrightCta: a dark gray label on yellow counts as dark (python.org Donate)', () => {
+  assert.ok(A.keepsBrightCta({ r: 255, g: 211, b: 67, a: 1 }, { r: 77, g: 77, b: 77 }));
+  assert.ok(!A.keepsBrightCta({ r: 255, g: 211, b: 67, a: 1 }, { r: 120, g: 120, b: 120 }));
+});

@@ -1895,8 +1895,8 @@
               if (how === 'paper') {
                 const m = mapCached('bg', cs.fill, Color.parse(cs.fill), null);
                 if (!m.same) writes.push(['fill', m.css]);
-              } else if (how === true && cs.fill === cs.color) {
-                writes.push(['fill', cs.fill]); // currentColor: it would follow the text color we write
+              } else if (how === true && (cs.fill === cs.color || !el.hasAttribute('fill') && el.parentElement.localName === 'g')) {
+                writes.push(['fill', cs.fill]); // currentColor or a group's: it would follow the color we write there
               } else if (!how) {
                 const c = Color.parse(cs.fill);
                 const under = c && c.a >= 0.99 && Color.rgbToOklch(c).c >= TONE_MIN_C && bgEff ? originalParentBg(st, win, el) : null;
@@ -1917,6 +1917,12 @@
           const blendMode = cs.mixBlendMode;
           const blend = DARK_BLEND[blendMode];
           if (blend && !isBlendOverlay(el)) writes.push(['mix-blend-mode', blend]);
+          // Letters or a picture box that a filter paints dark (rte.ie's weather, brightness(0)): our color never shows.
+          if (!el.firstElementChild && el.namespaceURI !== SVG_NS && el.localName !== 'img' && bgEff && Color.rgbToOklch(bgEff).l < 0.5) {
+            const painted = turnPainted(cs.filter);
+            const own = painted && Color.parse(st.origBgCss.get(el) || cs.backgroundColor);
+            if (painted && !(own && own.a > 0) && !onDarkGround(st, win, el)) writes.push(['filter', painted]);
+          }
           let corner = null;
           let lightUnder = null; // the light-page color around this element's border (4.55)
           if (cs.borderWidth !== '0px') for (const side of SIDES) {
@@ -4642,6 +4648,9 @@
       info = { shapes, lines, paper, multi: isMulticolorArtwork(fills), blackWhite: isBlackAndWhite(fills, strokes), order, plate: onPlate ? plate : null };
       cache.set(svg, info);
     }
+    // A page corner with a light sign (cam.ac.uk's cookie button: a dark triangle, its white gear faded on pale blue).
+    if (L < SVG_GLYPH_MAX_L && el.localName === 'path' && info.order.has(el) && isTrianglePath(el.getAttribute('d')) &&
+      isLetterPlate(el.getBoundingClientRect(), info.shapes.filter((s) => s.L >= PLATE_LETTER_L && info.order.get(s.node) > info.order.get(el)), 0.06)) return true;
     if (info.blackWhite) return L >= BW_PAPER_L ? 'paper' : false;
     // A dark plate under a light wordmark is a surface, not ink: lifted like text it became a light box
     // around livescience.com's logo (4.126).
@@ -4697,6 +4706,10 @@
     if (d.length > 200 || !/^\s*M[\d\s.,-]+(?:L[\d\s.,-]+){3,4}[Zz]?\s*$/.test(d)) return false;
     const at = d.split(/[MLZz]/).map((p) => (p.match(/-?(?:\d+\.?\d*|\.\d+)/g) || []).map(Number)).filter((p) => p.length);
     return at.every((p, i) => p.length === 2 && (!i || (p[0] === at[i - 1][0]) !== (p[1] === at[i - 1][1])));
+  }
+  /** Pure: path data that draws one triangle: a start and two or three straight sides (the last may be the z). */
+  function isTrianglePath(d) {
+    return !!d && d.length <= 200 && /^\s*M[\d\s.,-]+(?:[LlHhVv][\d\s.,-]+){2,3}[Zz]\s*$/.test(d);
   }
   /** Pure: do light shapes {rect} lie on this box and cover a good part of it, as lettering does? */
   function isLetterPlate(rect, light, share = 0.2) {
@@ -4797,7 +4810,7 @@
   // dark themes keep yellow/amber CTAs with dark text). Darkening it gives a muddy brown.
   const CTA_MIN_C = 0.12;
   const CTA_MIN_L = 0.65;
-  const CTA_LABEL_MAX_L = 0.4;
+  const CTA_LABEL_MAX_L = 0.45; // python.org's #4d4d4d on yellow (6:1) is 0.42
 
   // A white label on a vivid button is the site's own pairing (duolingo's green "Get started", owner
   // twice: "could look better if it wasn't changed", 4.54): the button looks the same on a dark page.
@@ -5672,6 +5685,10 @@
   function paintsDark(filter) {
     const c = filterPaint(filter);
     return !!c && Color.rgbToOklch(c).l < 0.5;
+  }
+  /** Pure: the same filter with its dark paint turned light, hue kept; '' when it does not paint dark. */
+  function turnPainted(filter) {
+    return filter && filter !== 'none' && paintsDark(filter) ? filter + ' invert(0.9) hue-rotate(180deg)' : '';
   }
   /** Pure: RGBA pixels of a logo (see-through or white around it) whose gray version is dark. */
   function isDarkWhenGray(data, w, h) {
@@ -7878,7 +7895,7 @@
 
   const api = {
     addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 
