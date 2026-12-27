@@ -402,6 +402,120 @@
       "type": "page",
       "url": "https://www.uffizi.it/en",
       "approved": "2026-12-27"
+    },
+    {
+      "id": "pdf-ch-report-p22",
+      "type": "pdf",
+      "page": 22,
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "pdf-coastal-news-p1",
+      "type": "pdf",
+      "page": 1,
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "pdf-coastal-news-p2",
+      "type": "pdf",
+      "page": 2,
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "pdf-instructor-basics-p4",
+      "type": "pdf",
+      "page": 4,
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "pdf-keynote-tech-p15",
+      "type": "pdf",
+      "page": 15,
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "pdf-river-guide-p3",
+      "type": "pdf",
+      "page": 3,
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "pdf-trail-map-p1",
+      "type": "pdf",
+      "page": 1,
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "pdf-wmua-brochure-p1",
+      "type": "pdf",
+      "page": 1,
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "pdf-wmza-framework-p4",
+      "type": "pdf",
+      "page": 4,
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "startupcafe.ro_business-checkin-alex-a-lucrat-pentru-un-gigant-din-industria-anvelopelor-apoi-a-prins-curaj-sa-si-faca-propria-afacere-sfaturi-am-primit-o-groaza-dar-cel-mai-util-a-fost-apuca-te-111923",
+      "type": "page",
+      "url": "https://startupcafe.ro/business-checkin-alex-a-lucrat-pentru-un-gigant-din-industria-anvelopelor-apoi-a-prins-curaj-sa-si-faca-propria-afacere-sfaturi-am-primit-o-groaza-dar-cel-mai-util-a-fost-apuca-te-111923",
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "tailwindcss.com",
+      "type": "page",
+      "url": "https://tailwindcss.com/",
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "www.kitchenaid.com",
+      "type": "page",
+      "url": "https://www.kitchenaid.com/",
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "www.miele.com",
+      "type": "page",
+      "url": "https://www.miele.com/",
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "www.nasa.gov",
+      "type": "page",
+      "url": "https://www.nasa.gov/",
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "www.nationalgeographic.com",
+      "type": "page",
+      "url": "https://www.nationalgeographic.com/",
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "www.nemira.ro",
+      "type": "page",
+      "url": "https://www.nemira.ro/",
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "www.salrom.ro",
+      "type": "page",
+      "url": "https://www.salrom.ro/",
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "www.specialized.com_us-en",
+      "type": "page",
+      "url": "https://www.specialized.com/us/en",
+      "approved": "2026-12-27"
+    },
+    {
+      "id": "ziare.com_emisiuni-ziare-com-fara-filtru-cu-alice-stroescu-fara-filtru-ep-126-aur-vrea-sa-darame-guvernul-dar-nu-are-destule-semnaturi-568.html",
+      "type": "page",
+      "url": "https://ziare.com/emisiuni/ziare-com-fara-filtru-cu-alice-stroescu/fara-filtru-ep-126-aur-vrea-sa-darame-guvernul-dar-nu-are-destule-semnaturi-568.html",
+      "approved": "2026-12-27"
     }
   ]
 }
