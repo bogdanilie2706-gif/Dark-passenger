@@ -522,10 +522,10 @@
       const t0 = Date.now();
       const tick = () => {
         const waited = Date.now() - t0;
-        if (waited < DETECT_MAX_WAIT_MS ? sheetsPending() : waited < HEAD_SHEETS_MAX_WAIT_MS && sheetsPending(true)) setTimeout(tick, DETECT_POLL_MS);
+        if (waited < DETECT_MAX_WAIT_MS ? sheetsPending() : waited < HEAD_SHEETS_MAX_WAIT_MS && sheetsPending(true)) DPApply.waitFor(window, tick, DETECT_POLL_MS);
         else fn();
       };
-      setTimeout(tick, DETECT_DELAY_MS);
+      DPApply.waitFor(window, tick, DETECT_DELAY_MS);
     };
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', run, { once: true });

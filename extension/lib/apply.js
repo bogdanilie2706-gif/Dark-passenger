@@ -2430,6 +2430,19 @@
     return false;
   }
 
+  /**
+   * setTimeout that also works in a tab opened in the background: Firefox holds the timers of such a page back for a
+   * second or more each, so libris.ro (5500 elements) was not ready after 12 s and showed the loading cover when it was
+   * opened. There the background script counts the time.
+   */
+  function waitFor(win, fn, ms) {
+    let done = false;
+    const run = () => { if (done) return undefined; done = true; return fn(); };
+    win.setTimeout(run, ms);
+    if (!win.document || !win.document.hidden || typeof browser === 'undefined' || !browser.runtime || !browser.runtime.sendMessage) return;
+    try { browser.runtime.sendMessage({ type: 'dp-wait', ms }).then(run, () => {}); } catch (e) { /* the timer does it */ }
+  }
+
   function scheduleFlush() {
     const a = active;
     if (!a || a.scheduled) return;
@@ -2441,7 +2454,9 @@
       if (active === a) flush(false);
     };
     const raf = a.win.requestAnimationFrame;
-    if (raf) {
+    if (a.doc.hidden) {
+      waitFor(a.win, run, 0);
+    } else if (raf) {
       raf.call(a.win, run);
       // rAF is paused in background tabs; don't leave the page unthemed.
       a.win.setTimeout(run, FLUSH_FALLBACK_MS);
@@ -3324,7 +3339,7 @@
     if (job.busy || job.off) return;
     job.busy = true;
     const run = () => copySheets(doc, win, st).catch(() => { job.off = true; }).then(() => { job.busy = false; });
-    win.setTimeout(run, 0);
+    waitFor(win, run, 0);
   }
 
   const blindSheets = (doc) => pageSheets(doc).filter((s) => !sheetCopies.has(s) && isBlind(s));
@@ -3686,7 +3701,8 @@
       if (!a.waitSince) a.waitSince = Date.now();
       if (Date.now() - a.waitSince < STYLESHEET_WAIT_MS) {
         a.scheduled = true;
-        a.win.setTimeout(() => {
+        waitFor(a.win, () => {
+          if (active !== a) return;
           a.scheduled = false;
           scheduleFlush();
         }, 50);
@@ -3701,7 +3717,7 @@
       if (job && job.busy && job.waited < COPY_WAIT_MS) {
         const t = Date.now();
         a.scheduled = true;
-        a.win.setTimeout(() => {
+        waitFor(a.win, () => {
           job.waited += Date.now() - t;
           if (active !== a) return;
           a.scheduled = false;
@@ -7797,7 +7813,7 @@
   const api = {
     addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isCaptionMark, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
-    startObserver, stopObserver, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
+    startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 
   if (inNode) {

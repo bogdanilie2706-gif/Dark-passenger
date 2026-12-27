@@ -128,6 +128,10 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === 'dp-page-themed' && sender.tab) {
     return browser.tabs.sendMessage(sender.tab.id, { type: 'dp-page-themed', cover: msg.cover }, { frameId: 0 }).then(Boolean, () => false);
   }
+  // Short waits of a page in a hidden tab, where its own timers are held back (DPApply.waitFor).
+  if (msg.type === 'dp-wait') {
+    return new Promise((done) => setTimeout(done, Math.min(500, Math.max(0, Number(msg.ms) || 0))));
+  }
   if (msg.type === 'dp-model-version') {
     return loadModel().then((m) => ({ version: m.version }));
   }
