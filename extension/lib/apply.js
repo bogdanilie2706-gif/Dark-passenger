@@ -6089,6 +6089,7 @@
     }
     const cls = classifyIconPixels(data, w, h);
     if ((cls.darkInk || cls.backdrop || cls.invert) && madeForDark(doc, img, cls, data)) return 'checked';
+    if ((cls.darkInk || cls.backdrop || cls.invert) && recolorFlagLogo(doc, img, img, 0, 0, data)) return 'recolored';
     if (cls.darkInk && recolorIcon(doc, img, img, 0, 0, { pixels: liftDarkInkPixels })) return 'recolored';
     if (siteFilter && !cls.backdrop && !cls.invert && liftGrayLogo(doc, img, siteFilter, data, w, h)) return 'checked';
     if (textShaped && !cls.invert) {
@@ -6152,6 +6153,83 @@
     return keep;
   }
 
+  const FLAG_SHARE = 0.04; // of the drawn pixels: the smallest field looked at
+  /**
+   * Pure (4.204): 1 for the pixels of flags drawn in a logo, null without one. A flag is a full upright rectangle of one
+   * strong dark color with at least 3 separate light vivid signs on it (the EU flag beside the lines and letters of the
+   * European Commission): a picture with colors of its own, not ink.
+   */
+  function flagMask(data, w, h) {
+    const n = w * h;
+    const cache = new Map();
+    const kind = new Uint8Array(n); // 1 = strong dark color, 2 = light vivid
+    let drawn = 0;
+    let field = 0;
+    for (let i = 0; i < n; i++) {
+      const p = i * 4;
+      if (data[p + 3] < 128) continue;
+      drawn++;
+      if (Math.max(data[p], data[p + 1], data[p + 2]) - Math.min(data[p], data[p + 1], data[p + 2]) < 60) continue;
+      const key = (data[p] << 16) | (data[p + 1] << 8) | data[p + 2];
+      let v = cache.get(key);
+      if (v === undefined) {
+        const o = Color.rgbToOklch({ r: data[p], g: data[p + 1], b: data[p + 2], a: 1 });
+        cache.set(key, (v = o.c < SVG_BACKDROP_C ? 0 : o.l < SVG_GLYPH_MAX_L ? 1 : o.l >= SVG_BACKDROP_L ? 2 : 0));
+      }
+      kind[i] = v;
+      if (v === 1) field++;
+    }
+    if (!drawn || field < FLAG_SHARE * drawn) return null;
+    const seen = new Uint8Array(n);
+    const grow = (s, inside) => {
+      const part = [s];
+      const box = [w, h, 0, 0];
+      seen[s] = 1;
+      for (let q = 0; q < part.length; q++) {
+        const i = part[q], x = i % w, y = (i - x) / w;
+        box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
+        for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+          if (j >= 0 && j < n && !seen[j] && kind[j] === kind[s] && (!inside || inside(j))) { seen[j] = 1; part.push(j); }
+        }
+      }
+      return { size: part.length, box };
+    };
+    let keep = null;
+    for (let s = 0; s < n; s++) {
+      if (kind[s] !== 1 || seen[s]) continue;
+      const { size, box: [x0, y0, x1, y1] } = grow(s);
+      const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+      if (size < FLAG_SHARE * drawn || size < 0.6 * bw * bh || bw < 1.1 * bh || bw > 2.5 * bh) continue;
+      const inside = (j) => { const x = j % w, y = (j - x) / w; return x > x0 && x < x1 && y > y0 && y < y1; };
+      let signs = 0;
+      for (let y = y0 + 1; y < y1; y++) for (let x = x0 + 1; x < x1; x++) { const j = y * w + x; if (kind[j] === 2 && !seen[j]) { grow(j, inside); signs++; } }
+      if (signs < 3) continue;
+      keep = keep || new Uint8Array(n);
+      // One pixel more: the soft edge belongs to the flag.
+      for (let y = Math.max(0, y0 - 1); y <= Math.min(h - 1, y1 + 1); y++) for (let x = Math.max(0, x0 - 1); x <= Math.min(w - 1, x1 + 1); x++) keep[y * w + x] = 1;
+    }
+    return keep;
+  }
+  /** A logo with a flag in it: the flag stays, the ink around it turns light. False without a flag. */
+  function recolorFlagLogo(doc, img, source, nw, nh, sample) {
+    let strong = 0;
+    let drawn = 0;
+    for (let p = 0; p < sample.length; p += 4) {
+      if (sample[p + 3] < 128) continue;
+      drawn++;
+      const top = Math.max(sample[p], sample[p + 1], sample[p + 2]);
+      if (top < 200 && top - Math.min(sample[p], sample[p + 1], sample[p + 2]) >= 60) strong++;
+    }
+    if (strong < FLAG_SHARE * drawn) return false; // most logos: no full-size look
+    return recolorIcon(doc, img, source, nw, nh, {
+      pixels: (data, w, h) => {
+        const keep = flagMask(data, w, h);
+        if (keep) recolorIconPixels(data, { keep, lift: true });
+        return !!keep;
+      },
+    });
+  }
+
   const MARK_PART_OPEN = 0.65; // share of a dark part's outline that borders on see-through
   /**
    * Pure: dark parts of a colored mark that stand mostly free (nature.org's navy "75" beside its green leaf) would
@@ -6213,7 +6291,7 @@
       if (out === undefined) {
         const o = Color.rgbToOklch({ r, g, b, a: 1 });
         const dull = Math.max(r, g, b) - Math.min(r, g, b) <= RECOLOR_DULL_SPREAD;
-        out = o.l < (clearWhite ? PAPER_INK_L : dull ? RECOLOR_DULL_L : RECOLOR_DARK_L) ? Color.oklchToRgb({ l: 1 - o.l, c: o.c, h: o.h }) : null;
+        out = o.l < (clearWhite || (opts && opts.lift) ? PAPER_INK_L : dull ? RECOLOR_DULL_L : RECOLOR_DARK_L) ? Color.oklchToRgb({ l: 1 - o.l, c: o.c, h: o.h }) : null;
         cache.set(key, out);
       }
       if (!out) continue;
@@ -6575,6 +6653,9 @@
         const nw = src.naturalWidth || src.width;
         const nh = src.naturalHeight || src.height;
         if ((cls.darkInk || cls.backdrop || cls.invert) && madeForDark(doc, img, cls, data)) return;
+        let flag = false;
+        if (cls.darkInk || cls.backdrop || cls.invert) withPaused(() => { flag = recolorFlagLogo(doc, img, src, nw, nh, data); });
+        if (flag) return;
         if (cls.darkInk) withPaused(() => { if (!recolorIcon(doc, img, src, nw, nh, { pixels: liftDarkInkPixels })) backdropIcon(img, box); });
         else if (!cls.backdrop && !cls.invert && isFlatWhite(doc, src, data, w, h)) withPaused(() => recolorIcon(doc, img, src, nw, nh, { clearWhite: true }));
         else if (cls.backdrop) withPaused(() => { if (!recolorIcon(doc, img, src, nw, nh)) backdropIcon(img, box); });
@@ -8024,7 +8105,7 @@
   }
 
   const api = {
-    addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isCaptionMark, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
