@@ -4669,7 +4669,14 @@
     // A page corner with a light sign (cam.ac.uk's cookie button: a dark triangle, its white gear faded on pale blue).
     if (L < SVG_GLYPH_MAX_L && el.localName === 'path' && info.order.has(el) && isTrianglePath(el.getAttribute('d')) &&
       isLetterPlate(el.getBoundingClientRect(), info.shapes.filter((s) => s.L >= PLATE_LETTER_L && info.order.get(s.node) > info.order.get(el)), 0.06)) return true;
-    if (info.blackWhite) return L >= BW_PAPER_L ? 'paper' : false;
+    if (info.blackWhite) {
+      // On a bar that was dark already it is right as it is (livescience.com's white X on a black disc became one light blob).
+      if (info.onDark === undefined) {
+        const st = states.get(svg.ownerDocument);
+        info.onDark = !!st && onDarkGround(st, win, svg);
+      }
+      return info.onDark || (L >= BW_PAPER_L ? 'paper' : false);
+    }
     // A dark plate under a light wordmark is a surface, not ink: lifted like text it became a light box
     // around livescience.com's logo (4.126).
     if (info.plate === el) return true;
@@ -5381,6 +5388,12 @@
     if (data && isCutOutPhoto(data)) return true;
     const own = doc.defaultView && Color.parse(doc.defaultView.getComputedStyle(img).backgroundColor);
     if (own && own.a >= 0.9 && Color.rgbToOklch(own).c >= 0.08 && Color.rgbToOklch(own).l < 0.7) return true; // drawn for the color behind it
+    // A <picture> with a light box of its own keeps it, and so its icon (commission.europa.eu's pale blue circles).
+    const box = img.parentElement;
+    if (box && box.localName === 'picture' && doc.defaultView) {
+      const face = Color.parse(doc.defaultView.getComputedStyle(box).backgroundColor);
+      if (face && face.a >= 0.9 && Color.rgbToOklch(face).l >= 0.7) return true;
+    }
     if (!(cls.lightFrac >= 0.08) || !st || !doc.defaultView) return false;
     if (onDarkGround(st, doc.defaultView, img)) return true;
     st.lightLogos.add(img); // the site's stylesheet may color the bar later
@@ -5980,7 +5993,22 @@
       .sort((x, y) => x.pre.rect.width * x.pre.rect.height - y.pre.rect.width * y.pre.rect.height);
     const check = (x) => { try { applyIconToImage(doc, x.img, x.pre); } catch (e) { /* never break the page */ } };
     const rest = runSlice(list, check, doc.hidden ? Infinity : PICTURE_SLICE_MS, () => Date.now());
+    if (sized.size) restoreSizes(); // before they are painted
     if (rest.length) queuePictures(doc, rest.map((x) => x.img));
+  }
+  /** A logo in a hidden bar has no size yet: it is checked when the bar opens (ing.ro's second logo, navy on dark). */
+  function checkWhenShown(doc, img) {
+    const view = doc.defaultView;
+    if (!view || typeof view.ResizeObserver !== 'function') return;
+    const st = getState(doc);
+    if (!st.sizeWait) {
+      st.sizeWait = new view.ResizeObserver((entries) => {
+        const shown = entries.filter((e) => e.contentRect.width > 0 && e.contentRect.height > 0).map((e) => e.target);
+        for (const x of shown) st.sizeWait.unobserve(x);
+        if (active && shown.length) queuePictures(doc, shown);
+      });
+    }
+    st.sizeWait.observe(img);
   }
   function queuePictures(doc, imgs) {
     const st = getState(doc);
@@ -6031,6 +6059,13 @@
       (img.naturalWidth <= 64 && img.naturalHeight <= 64) ||
       isLogoSized(r.width, pic, img.naturalWidth, img.naturalHeight) ||
       isNamedLogo(img.currentSrc || img.getAttribute('src'), img.getAttribute('alt'), img.getAttribute('class'), r.width, r.height, linkName(img));
+    if (!small && !(r.width > 0 && r.height > 0)) {
+      const nw = img.naturalWidth, nh = img.naturalHeight;
+      if (isLogoSized(nw, nh, nw, nh) || isNamedLogo(img.currentSrc || img.getAttribute('src'), img.getAttribute('alt'), img.getAttribute('class'), nw, nh, linkName(img))) {
+        checkWhenShown(doc, img);
+        return 'hidden';
+      }
+    }
     // A line of text drawn as a picture (goodreads.com's headline, 6.12): checked for dark ink too.
     const textShaped = !small && logoFetchAllowed(r.width, r.height) && r.width >= 2 * r.height;
     if (!small && !textShaped) return pre ? queuePhoto(doc, img, r) : dimWhiteBoxImage(doc, img, r);
@@ -6064,11 +6099,11 @@
     if (!cls.backdrop && !cls.invert && isFlatWhite(doc, img, data, w, h) && recolorIcon(doc, img, img, 0, 0, { clearWhite: true })) return 'recolored';
     if (cls.backdrop) {
       if (recolorIcon(doc, img, img)) return 'recolored';
-      backdropIcon(img);
+      backdropIcon(img, r);
       return 'backdrop';
     }
     if (!cls.invert && !isFadePixels(data, w, h)) return 'checked';
-    invertIcon(img);
+    invertIcon(img, r);
     return 'inverted';
   }
 
@@ -6311,6 +6346,38 @@
     return null;
   }
 
+  /**
+   * A site's rule for img[style] also meets the style we write (ing.ro: `height: auto !important` there, and its logo
+   * shrank to nothing). Pictures that had no style attribute are looked at once, all together, after the writes; one
+   * whose size came from the attribute gets its old size back.
+   */
+  const sized = new Map(); // img -> its size before our first style
+  function keepSize(img, box) {
+    if (img.hasAttribute('style') || !box || !(box.width > 0 && box.height > 0) || sized.has(img)) return;
+    if (!sized.size) img.ownerDocument.defaultView.setTimeout(restoreSizes, 0);
+    sized.set(img, { w: box.width, h: box.height });
+  }
+  function restoreSizes() {
+    const off = (img, b) => { const r = img.getBoundingClientRect(); return Math.abs(r.width - b.w) > 1 || Math.abs(r.height - b.h) > 1; };
+    const list = Array.from(sized).filter(([img, b]) => img.isConnected && img.hasAttribute('style') && off(img, b));
+    sized.clear();
+    if (!list.length) return;
+    withPaused(() => {
+      const styles = list.map(([img]) => img.getAttribute('style'));
+      for (const [img] of list) img.removeAttribute('style');
+      const ours = list.map(([img, b]) => !off(img, b)); // the size is back: the attribute alone had changed it
+      list.forEach(([img, b], i) => {
+        img.setAttribute('style', styles[i]);
+        if (!ours[i]) return;
+        const cs = img.ownerDocument.defaultView.getComputedStyle(img);
+        const inner = cs.boxSizing === 'border-box' ? [0, 0] : [['Left', 'Right'], ['Top', 'Bottom']].map((s) =>
+          s.reduce((n, x) => n + (parseFloat(cs['padding' + x]) || 0) + (parseFloat(cs['border' + x + 'Width']) || 0), 0));
+        img.style.setProperty('width', b.w - inner[0] + 'px', 'important');
+        img.style.setProperty('height', b.h - inner[1] + 'px', 'important');
+      });
+    });
+  }
+
   const RECOLOR_MAX_W = 640;
   /**
    * Paint a recolored copy of `source` (the img itself, or a readable copy of a cross-origin file)
@@ -6344,6 +6411,7 @@
       return false;
     }
     markOrig(img);
+    keepSize(img, r);
     img.style.setProperty('object-position', '-100000px 0', 'important');
     // 4.64: a light chip the site paints behind the logo (scikit-learn's white padded sponsor logo)
     // would sit under now-light lettering: it goes, and the copy stays in the content box.
@@ -6366,15 +6434,17 @@
   }
 
   /** Light chip behind a logo with dark text; the ring (box-shadow) adds no layout. */
-  function backdropIcon(img) {
+  function backdropIcon(img, box) {
     markOrig(img);
+    keepSize(img, box);
     img.style.setProperty('background-color', ICON_BACKDROP, 'important');
     img.style.setProperty('box-shadow', '0 0 0 3px ' + ICON_BACKDROP, 'important');
     img.style.setProperty('border-radius', '3px', 'important');
   }
 
-  function invertIcon(img) {
+  function invertIcon(img, box) {
     markOrig(img);
+    keepSize(img, box);
     img.style.setProperty('filter', 'invert(1) hue-rotate(180deg)', 'important');
   }
 
@@ -6463,10 +6533,10 @@
         const nw = src.naturalWidth || src.width;
         const nh = src.naturalHeight || src.height;
         if ((cls.darkInk || cls.backdrop || cls.invert) && madeForDark(doc, img, cls, data)) return;
-        if (cls.darkInk) withPaused(() => { if (!recolorIcon(doc, img, src, nw, nh, { pixels: liftDarkInkPixels })) backdropIcon(img); });
+        if (cls.darkInk) withPaused(() => { if (!recolorIcon(doc, img, src, nw, nh, { pixels: liftDarkInkPixels })) backdropIcon(img, box); });
         else if (!cls.backdrop && !cls.invert && isFlatWhite(doc, src, data, w, h)) withPaused(() => recolorIcon(doc, img, src, nw, nh, { clearWhite: true }));
-        else if (cls.backdrop) withPaused(() => { if (!recolorIcon(doc, img, src, nw, nh)) backdropIcon(img); });
-        else if (cls.invert) withPaused(() => invertIcon(img));
+        else if (cls.backdrop) withPaused(() => { if (!recolorIcon(doc, img, src, nw, nh)) backdropIcon(img, box); });
+        else if (cls.invert) withPaused(() => invertIcon(img, box));
         else if (img.dataset[ATTR] === undefined && doc.defaultView) liftGrayLogo(doc, img, doc.defaultView.getComputedStyle(img).filter, data, w, h);
       })
       .catch(() => {});

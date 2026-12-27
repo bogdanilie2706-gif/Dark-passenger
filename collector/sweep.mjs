@@ -208,7 +208,7 @@ async function sweepSite(url, { sites, again, outRoot }) {
   const skip = (why, record) => ({ line: `${host}: skipped: ${why}`, record });
   const why = await robotsSkip(url);
   if (why) return skip(why);
-  const dir = path.join(outRoot, hostDir(url));
+  const dir = path.join(outRoot, hostDir(url).slice(0, 80)); // Windows: at most 260 characters in a path
   await mkdir(dir, { recursive: true });
   const light = path.join(dir, 'light.png');
   const started = Date.now();
