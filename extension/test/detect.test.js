@@ -127,3 +127,12 @@ test('judgeNativeMark: only a clearly light page that should have been dark lose
   assert.strictEqual(D.judgeNativeMark(0.02, true, true), 'right');
   assert.strictEqual(D.judgeNativeMark(0.3, true, false), ''); // a white dialog over a dark page
 });
+
+test('hasDarkSchemeSupport finds a dark block in the plain copies apply.js hands over (4.104)', () => {
+  const sheet = { ownerNode: null, get cssRules() { throw new Error('the browser rules must not be walked'); } };
+  const doc = { styleSheets: [sheet], querySelectorAll: () => [] };
+  const plain = [{ selectorText: 'a', style: {}, cssRules: [] }, { media: { mediaText: '(min-width: 1px)' }, cssRules: [{ media: { mediaText: '(prefers-color-scheme: dark)' }, cssRules: [] }] }];
+  D.readRulesWith(() => plain);
+  try { assert.strictEqual(D.hasDarkSchemeSupport(doc).supported, true); } finally { D.readRulesWith((s) => s.cssRules); }
+  assert.deepStrictEqual(D.hasDarkSchemeSupport(doc), { supported: false, via: '', skippedSheets: 1 });
+});

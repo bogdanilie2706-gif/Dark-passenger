@@ -83,10 +83,15 @@
     return false;
   }
 
+  // apply.js gives its plain copies of the rules (plainSheet): walking the browser's own rule objects here and there again
+  // cost notion.com 0.17 s more before its theme (4.104).
+  let rulesOf = (sheet) => sheet.cssRules;
+  function readRulesWith(fn) { rulesOf = fn; }
+
   function scanSheet(sheet, state, depth) {
     let rules;
     try {
-      rules = sheet.cssRules;
+      rules = rulesOf(sheet);
     } catch (e) {
       state.skipped++;
       return false;
@@ -329,6 +334,7 @@
     parseRgb,
     weightedLuminance,
     hasDarkSchemeSupport,
+    readRulesWith,
     pageLooksDark,
     pagePoints,
     pageWideFromBlocks,

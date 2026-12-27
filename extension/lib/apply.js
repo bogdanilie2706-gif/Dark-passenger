@@ -1030,7 +1030,8 @@
     const fs = parseFloat(cs.fontSize) || 16;
     if (fs < 14 || fs >= 24 || (parseInt(cs.fontWeight, 10) || 400) >= 600) return false;
     let n = 0;
-    for (const c of Array.from(el.childNodes || [])) if (c.nodeType === 3) n += c.nodeValue.trim().length;
+    const kids = el.childNodes || [];
+    for (let i = 0; i < kids.length && n < BODY_MIN_CHARS; i++) if (kids[i].nodeType === 3) n += kids[i].nodeValue.trim().length;
     return n >= BODY_MIN_CHARS;
   }
 
@@ -1262,9 +1263,11 @@
     };
     // A panel drawn as a ::before/::after that fills the box, under its texts (rosendahl.com's 80% white one on a photo).
     const panels = new Map(); // element -> true/false
+    let boxIdx; // which elements can have such a box at all: notion.com asked for two on every parent, a fifth of the pass (4.104)
     const panelOf = (p, r) => {
       if (!panels.has(p)) {
-        panels.set(p, ['::before', '::after'].some((which) => {
+        if (boxIdx === undefined) boxIdx = pseudoIndexFor(doc);
+        panels.set(p, (hasPseudoId(p) || mayHavePseudoBox(boxIdx, p)) && ['::before', '::after'].some((which) => {
           const ps = win.getComputedStyle(p, which);
           if (ps.content === 'none' || ps.position !== 'absolute' || !isUnderPanel(which, ps.zIndex)) return false;
           const c = Color.parse(ps.backgroundColor);
@@ -1398,8 +1401,9 @@
         el.removeAttribute('data-dp-id');
         held.push(el);
       }
-      const pIdx = pseudoIndexFor(doc); // 4.104: skip ::before/::after reads where no rule makes one
-      const cIdx = colorRuleIndexFor(doc); // 4.104: no color write on elements that only inherit it
+      const many = elements.length >= INDEX_NOW_FROM;
+      const pIdx = pseudoIndexFor(doc, many); // 4.104: skip ::before/::after reads where no rule makes one
+      const cIdx = colorRuleIndexFor(doc, many); // 4.104: no color write on elements that only inherit it
       const notSkipped = new Set();
       let ownWhite = null; // read when first needed (4.195)
       try {
@@ -1748,6 +1752,7 @@
           const colorCss = originalTextColor(st, win, pEl, cs.color, (css) => (ownWhite || (ownWhite = ownColored(win, cIdx, elements, css))).has(el));
           const inherits = pEl && st.textColor.get(pEl) === colorCss;
           const isBody = isBodyText(el, cs) || (inherits && st.bodyText.get(pEl) === true) || isInlineBodyLink(el, cs, !!pEl && st.bodyText.get(pEl) === true);
+          const readBefore = st.textColor.get(el) === colorCss && st.shownColor.has(el);
           st.textColor.set(el, colorCss);
           st.bodyText.set(el, isBody);
           const addText = (prop, css) => {
@@ -1779,10 +1784,16 @@
           }
           if (onFace) st.onPseudoFace.add(el);
           else st.onPseudoFace.delete(el);
-          if (!onFace && (boxless || (tc0 && ((bgEff && bgEff.mixed) || overMedia(el))) || (ownText ? onOpaqueMedia(el) : iconOnMedia(el)))) { // text first: the photo check reads the layout (4.104)
+          // A sticky header moves over the photos of the page: its white text turned light gray and white again whenever it was
+          // read (trekbikes.com; the whole page was then read again as well, 4.104). What was decided first stays: white where
+          // it can be read, the theme's color where the text had a dark ground of its own (else it waits for a photo, paleText).
+          const stays = !!tc0 && readBefore && !!bgEff && st.keptOnMedia.has(el) && Color.contrast(tc0, bgEff) >= STAYS_MIN_CONTRAST;
+          const offPhoto = !!tc0 && readBefore && !st.keptOnMedia.has(el) && !isPaleOn(tc0, originalParentBg(st, win, el));
+          if (!onFace && (boxless || stays || (tc0 && bgEff && bgEff.mixed) || (!offPhoto && ((tc0 && overMedia(el)) || (ownText ? onOpaqueMedia(el) : iconOnMedia(el)))))) { // text first: the photo check reads the layout (4.104)
             // Written out, so a remapped wrapper's color is not inherited instead.
             writes.push(['color', colorCss]);
             st.keptOnMedia.add(el);
+            st.shownColor.set(el, colorCss);
             if (!boxless && !st.photoSeen.has(el) && st.photoText.size < PALE_MAX) st.photoText.add(el);
           } else {
             st.keptOnMedia.delete(el);
@@ -1801,7 +1812,7 @@
               writes.push(['text-shadow', HALO]);
             }
           }
-          if (el.namespaceURI === SVG_NS && iconOnMedia(el)) {
+          if (el.namespaceURI === SVG_NS && !offPhoto && iconOnMedia(el)) {
             for (const prop of ['fill', 'stroke']) if (Color.parse(cs[prop])) writes.push([prop, cs[prop]]);
           } else if (el.namespaceURI === SVG_NS) {
             // Big filled shapes are scenery (joshwcomeau's clouds blend into the white page below):
@@ -2771,6 +2782,7 @@
   // with &) or an unreadable sheet: every element is checked, as before.
   const PSEUDO_BOX = /(?<!\\)::?(before|after)\b/i; // not the one in Tailwind's `.md\:before\:block` (4.198)
   const PSEUDO_INDEX_MIN_MS = 1000;
+  const INDEX_NOW_FROM = 200; // elements in a pass
 
   function splitTop(sel, isSep) {
     const out = [];
@@ -3005,7 +3017,7 @@
     return { keys, anySels, any: false };
   }
   const COLOR_RULE_PARTS = new WeakMap();
-  function colorRuleIndexFor(doc) {
+  function colorRuleIndexFor(doc, many) {
     if (!doc.styleSheets) return null;
     const st = getState(doc);
     const sheets = sheetsOf(doc).filter((s) => !(s.media && isPrintOnly(s.media.mediaText))); // may turn into 'all' later: another list then
@@ -3013,7 +3025,7 @@
     try { sig = sheetSig(sheets); } catch (e) { return null; }
     if (st.colorRuleIdx && st.colorRuleIdx.sig === sig) return st.colorRuleIdx.idx;
     const now = Date.now();
-    if (st.colorRuleIdx && now - st.colorRuleIdx.t < PSEUDO_INDEX_MIN_MS) return null;
+    if (!many && st.colorRuleIdx && now - st.colorRuleIdx.t < PSEUDO_INDEX_MIN_MS) return null;
     st.colorRuleIdx = { sig, t: now, idx: perSheetIndex(COLOR_RULE_PARTS, sheets, colorRuleIndex, mergePseudoIndex) };
     return st.colorRuleIdx.idx;
   }
@@ -3025,7 +3037,7 @@
     return !mayHavePseudoBox(idx, el); // same lookup: selectors by subject, tested with matches()
   }
 
-  function pseudoIndexFor(doc) {
+  function pseudoIndexFor(doc, many) {
     if (!doc.styleSheets) return null; // not a browser document (tests)
     const st = getState(doc);
     const sheets = sheetsOf(doc);
@@ -3035,7 +3047,8 @@
     // Sheets that keep changing (CSS-in-JS inserting rules) would rebuild it for every batch: at
     // most once a second, every element checked meanwhile.
     const now = Date.now();
-    if (st.pseudoIdx && now - st.pseudoIdx.t < PSEUDO_INDEX_MIN_MS) return null;
+    // (not for a large pass: sheets are indexed one by one, and reading that many elements costs more)
+    if (!many && st.pseudoIdx && now - st.pseudoIdx.t < PSEUDO_INDEX_MIN_MS) return null;
     st.pseudoIdx = { sig, t: now, idx: perSheetIndex(PSEUDO_PARTS, sheets, pseudoBoxIndex, mergePseudoIndex) };
     return st.pseudoIdx.idx;
   }
@@ -3125,8 +3138,11 @@
     const sheets = pageSheets(doc).map(readableSheet);
     // One file that can't be read (other site, or still loading) makes the indexes useless for now (perSheetIndex):
     // stripe.com, nationalgeographic.com have such files.
+    if (sheets.some(isBlind)) {
+      queueSheetCopies(doc); // now, not in the first pass: nationalgeographic.com read 9000 boxes one by one meanwhile (4.104)
+      return false;
+    }
     try { sheetSig(sheets); } catch (e) { return false; }
-    if (sheets.some(isBlind)) return false;
     for (const s of sheets) {
       const n = s.cssRules.length;
       const print = !!(s.media && isPrintOnly(s.media.mediaText));
@@ -3194,7 +3210,8 @@
   const COPY_MAX_BYTES = 1024 * 1024; // per file
   const COPY_MAX_TOTAL = 3 * 1024 * 1024; // per page
   const COPY_MAX_FILES = 100; // per page
-  const COPY_BATCH = 8; // files read at the same time
+  const COPY_BATCH = 40; // files read at the same time; every round waits for a free moment between our passes (4.104)
+  const COPY_WAIT_MS = 400; // per page, under the cover: a pass without the indexes costs that much more by itself
   const sheetCopies = new WeakMap(); // sheet -> readable copy
   const isBlind = (s) => { try { return !s.cssRules; } catch (e) { return true; } };
   const readableSheet = (s) => (s && !s.disabled && sheetCopies.get(s)) || s;
@@ -3205,7 +3222,7 @@
   /** The text of a style file, or null: refused, not CSS, too big, or incomplete without its @import files. */
   async function fetchSheetText(url, max) {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const r = await fetch(url, { mode: 'cors', cache: 'force-cache', credentials: 'omit', priority: 'low', signal: controller ? controller.signal : undefined });
+    const r = await fetch(url, { mode: 'cors', cache: 'force-cache', credentials: 'omit', signal: controller ? controller.signal : undefined });
     const b = await readLimited(r, controller, max, /^text\/css\b/);
     if (!b) return null;
     const text = await b.text(); // may be empty (stripe.com has such a file)
@@ -3237,7 +3254,7 @@
     const st = getState(doc);
     const win = doc.defaultView;
     if (!win || typeof fetch !== 'function' || typeof win.CSSStyleSheet !== 'function' || typeof win.setTimeout !== 'function') return;
-    if (!st.sheetCopy) st.sheetCopy = { busy: false, off: false, files: 0, bytes: 0 };
+    if (!st.sheetCopy) st.sheetCopy = { busy: false, off: false, files: 0, bytes: 0, waited: 0 };
     const job = st.sheetCopy;
     if (job.busy || job.off) return;
     job.busy = true;
@@ -3611,6 +3628,23 @@
         return null;
       }
     }
+    // Copies of unreadable style files are on their way: without them this pass would ask every element for its
+    // ::before and ::after (nationalgeographic.com: 9000 reads for 38 boxes, 4.104).
+    if (!force && a.onIdle) {
+      if (blindSheets(a.doc).length) queueSheetCopies(a.doc);
+      const job = st.sheetCopy;
+      if (job && job.busy && job.waited < COPY_WAIT_MS) {
+        const t = Date.now();
+        a.scheduled = true;
+        a.win.setTimeout(() => {
+          job.waited += Date.now() - t;
+          if (active !== a) return;
+          a.scheduled = false;
+          scheduleFlush();
+        }, 25);
+        return null;
+      }
+    }
     const hold = force || !a.lastPass ? 0 : parseWait({ loading: a.doc.readyState === 'loading', covered: !!a.onIdle, carry: a.carry.length, roots: a.roots.size, since: Date.now() - a.lastPass });
     if (hold) { // at DOMContentLoaded content.js flushes what is left
       a.scheduled = true;
@@ -3938,7 +3972,9 @@
   let frozenDoc = null;
   function withoutTransitions(doc, win, fn) {
     const root = doc.documentElement;
-    if (!root || frozenDoc === doc) return fn(); // inside another one: every start and end restyles the page
+    // Inside another one, or before the page settled (content.js holds every transition until then): each start and each
+    // end of our own restyles the whole page (notion.com: 0.4 s before its theme, 4.104).
+    if (!root || frozenDoc === doc || doc.getElementById(HOLD_STYLE_ID)) return fn();
     const st = doc.createElement('style');
     st.id = FREEZE_STYLE_ID;
     st.textContent = '*,*::before,*::after{transition:none !important;animation-play-state:paused !important}';
@@ -3946,7 +3982,8 @@
     const outer = frozenDoc;
     frozenDoc = doc;
     try {
-      win.getComputedStyle(root).backgroundColor; // flush: running transitions are cancelled
+      // No flush of its own here: the first read of fn cancels the running transitions together with the changes fn makes
+      // (checked in Firefox with a color fade halfway). It was one more restyle of the whole page, 0.2 s on notion.com (4.104).
       return fn();
     } finally {
       frozenDoc = outer;
@@ -4775,6 +4812,7 @@
     st.photoText.clear();
   }
   const KEEP_OVER_MEDIA_L = 0.85;
+  const STAYS_MIN_CONTRAST = 7;
   /** Share of a relative box [x0,y0,x1,y1] (0..1) of an RGBA sample that is opaque (alpha >= 0.9). Pure (4.59). */
   function opaqueShare(data, w, h, box) {
     const x0 = Math.max(0, Math.floor(box[0] * w));
@@ -6734,28 +6772,32 @@
   /** The state rules of these sheets that set a background color: [{ sel, value, media }]. */
   function stateBgRules(sheets) {
     const out = [];
-    const walk = (list, outer, media) => {
-      for (const r of Array.from(list)) {
+    // `list`: the plain copies the other indexes made; `raw`: the same rules as the browser's objects, for the few
+    // declarations that are read (a shorthand is split up only there). Walking those cost notion.com 0.16 s (4.104).
+    const walk = (list, raw, outer, media) => {
+      for (let i = 0; i < list.length; i++) {
+        const r = list[i];
         if (out.length >= STATE_RULES_MAX) return;
         if (r.href !== undefined && r.styleSheet !== undefined) {
           let inner = null;
           try { inner = r.styleSheet && r.styleSheet.cssRules; } catch (e) { /* another site's file */ }
-          if (inner) walk(inner, outer, media);
+          if (inner) walk(inner, () => inner, outer, media);
           continue;
         }
         let sel = outer;
         if (r.selectorText !== undefined && r.style) sel = nestSelector(r.selectorText, outer);
         if (r.style && sel && STATE_RULE.test(sel)) {
-          const value = String(r.style.getPropertyValue('background-color') || r.style.getPropertyValue('background') || '').trim();
+          const style = (raw()[i] || r).style || r.style;
+          const value = String(style.getPropertyValue('background-color') || style.getPropertyValue('background') || '').trim();
           if (value) for (const one of splitTop(sel, (ch) => ch === ',')) if (STATE_RULE.test(one)) out.push({ sel: one.trim(), value, media });
         }
-        if (r.cssRules && r.cssRules.length) walk(r.cssRules, sel, r.media && r.media.mediaText ? media.concat(r.media.mediaText) : media);
+        if (r.cssRules && r.cssRules.length) walk(r.cssRules, () => (raw()[i] || r).cssRules, sel, r.media && r.media.mediaText ? media.concat(r.media.mediaText) : media);
       }
     };
     for (const s of sheets) {
       let rules = null;
-      try { rules = s.disabled ? null : s.cssRules; } catch (e) { /* another site's file */ }
-      if (rules) walk(rules, '', s.media && s.media.mediaText ? [s.media.mediaText] : []);
+      try { rules = s.disabled ? null : plainSheet(s, s.cssRules.length).cssRules; } catch (e) { /* another site's file */ }
+      if (rules) walk(rules, () => s.cssRules, '', s.media && s.media.mediaText ? [s.media.mediaText] : []);
     }
     return out;
   }
@@ -7448,6 +7490,7 @@
   if (inNode) {
     module.exports = api;
   } else {
+    Detect.readRulesWith((sheet) => plainSheet(sheet, sheet.cssRules.length).cssRules);
     root.DPApply = api;
   }
 })(typeof self !== 'undefined' ? self : this);

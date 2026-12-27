@@ -83,8 +83,8 @@
     if (!document.documentElement || document.documentElement.hasAttribute(SETTLED_ATTR)) return;
     document.documentElement.setAttribute(SETTLED_ATTR, '');
     getComputedStyle(document.documentElement).backgroundColor; // our values in, transitions still off
+    rememberPageBg(); // before the hold goes: read after it, it asked for one more restyle of the page (4.104)
     dropHold();
-    rememberPageBg();
     guardSettled();
     // The index of class changes is needed next: build it in an idle moment, from the copies the first pass made.
     setTimeout(() => warmLater(), 0);
