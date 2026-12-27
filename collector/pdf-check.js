@@ -23,6 +23,38 @@ const OWNER_DIR = path.join(__dirname, '..', 'test_pages', 'pdfs');
 const DL_DIR = path.join(os.tmpdir(), 'dp-pdf-downloads');
 
 /** PDF pages shown in the report: the generated slides, one owner PDF, the public review set. */
+// PDFs of the owner's courses (0.25): every file put in this folder is in the report by itself.
+const COURSES_DIR = path.join(OWNER_DIR, 'courses');
+
+/** Short id of a course PDF: the first words of its name; the same name always gives the same id. */
+export function courseId(name) {
+  const words = name.replace(/\.pdf$/i, '').normalize('NFD').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  let id = 'course';
+  for (const w of words.slice(0, 4)) if (`${id}-${w}`.length <= 32) id += `-${w}`;
+  return id;
+}
+/** Pages to show: the first and a middle one, or the hard ones named in pages.json ({ id: [page, ...] }). */
+export function coursePages(count, hard = []) {
+  const middle = Math.ceil((count + 1) / 2);
+  return [...new Set([1, ...(hard.length ? hard : [middle])])].filter((n) => n >= 1 && n <= count).sort((a, b) => a - b).slice(0, 3);
+}
+async function courseList() {
+  const files = (await readdir(COURSES_DIR).catch(() => [])).filter((n) => n.toLowerCase().endsWith('.pdf')).sort();
+  if (!files.length) return [];
+  const { PDFDocument } = await import('pdf-lib');
+  const hard = JSON.parse(await readFile(path.join(COURSES_DIR, 'pages.json'), 'utf8').catch(() => '{}'));
+  const list = [];
+  const used = new Set();
+  for (const name of files) {
+    let id = courseId(name);
+    for (let n = 2; used.has(id); n++) id = `${courseId(name)}-${n}`;
+    used.add(id);
+    const count = await readFile(path.join(COURSES_DIR, name)).then((b) => PDFDocument.load(b, { ignoreEncryption: true, updateMetadata: false })).then((d) => d.getPageCount()).catch(() => 1);
+    for (const pg of coursePages(count, hard[id])) list.push({ id: `${id}-p${pg}`, file: `courses/${encodeURIComponent(name)}`, page: pg, whole: true, label: `Your course: ${name.replace(/\.pdf$/i, '')} (page ${pg} of ${count})` });
+  }
+  return list;
+}
+
 export async function reviewPdfList() {
   const own = (await readdir(OWNER_DIR).catch(() => [])).filter((n) => n.toLowerCase().endsWith('.pdf')).sort();
   const list = [
@@ -31,7 +63,7 @@ export async function reviewPdfList() {
   if (own[1]) list.push({ id: 'own02', file: 'owner/' + own[1], page: 1, label: `Your PDF: ${own[1].replace(/\.pdf$/i, '')} (page 1)` });
   const review = JSON.parse(await readFile(path.join(__dirname, 'review-pdfs.json'), 'utf8')).pdfs;
   for (const p of review) for (const pg of p.pages) list.push({ id: `${p.id}-p${pg}`, file: `review/${p.id}.pdf`, page: pg, label: `${p.label}, page ${pg} (${p.license})` });
-  return list;
+  return [...await courseList(), ...list];
 }
 
 function parseArgs(argv) {
@@ -86,9 +118,9 @@ export function serve(dir) {
   const server = http.createServer(async (req, res) => {
     const pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     const name = path.basename(pathname);
-    if (pathname.startsWith('/owner/') && name.toLowerCase().endsWith('.pdf')) {
+    if (/^\/(owner|courses)\//.test(pathname) && name.toLowerCase().endsWith('.pdf')) {
       try {
-        const body = await readFile(path.join(OWNER_DIR, name));
+        const body = await readFile(path.join(pathname.startsWith('/courses/') ? COURSES_DIR : OWNER_DIR, name));
         res.writeHead(200, { 'Content-Type': 'application/pdf' });
         res.end(body);
       } catch (e) {
@@ -243,9 +275,9 @@ async function main() {
         for (let t = 1; t <= 2; t++) {
           const tab = await bounded(browser.newPage(), 20000);
           try {
-            await tab.setViewport({ width: 1100, height: 900 });
+            await tab.setViewport({ width: 1100, height: it.whole ? 1300 : 900 });
             const want = `${it.page}@`;
-            await open(tab, base, viewer(it.file, `page=${it.page}`));
+            await open(tab, base, viewer(it.file, `page=${it.page}${it.whole ? '&zoom=page-fit' : ''}`));
             let r = await waitRendered(tab, want, 60000);
             if (r.error || !String(r.rendered).startsWith(want)) throw new Error(r.error || `rendered ${r.rendered}`);
             await sleep(700); // its neighbours
