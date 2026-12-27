@@ -597,6 +597,11 @@
     if (a.pausedDepth === 0) mo.observe(sr, observeOpts()); // else resumed by withPaused
   }
 
+  /** Boxes a script put beside <body> instead of in it (the consent dialog of mayoclinic.org). Unit-tested. */
+  function besideBody(html) {
+    return Array.from(html.children).filter((el) => !/^(head|body|style|script|link|template|noscript)$/.test(el.localName));
+  }
+
   /**
    * Append the content of open shadow roots (recursively) after the given elements.
    * Roots seen for the first time are registered (and observed); known ones are not re-queued.
@@ -1562,7 +1567,7 @@
             const btnFace = knob || !!el.parentElement && isButtonEl(el.parentElement) && Color.contrast(bg, originalParentBg(st, win, el)) >= PLAIN_BTN_LIGHT_CONTRAST;
             if (el !== html && el !== body && !btnFace && /^inline/.test(cs.display) && isTextHighlight({
               tag: el.localName, display: cs.display, textLength: (el.textContent || '').trim().length,
-              ownBg: bg, parentBg: originalParentBg(st, win, el),
+              ownBg: bg, parentBg: originalParentBg(st, win, el), ink: Color.parse(st.textColor.get(el) || cs.color),
             })) {
               const mp0 = Color.parse(m.css);
               if (mp0) {
@@ -1577,6 +1582,8 @@
               const r = el.getBoundingClientRect();
               if (isInkDot(r.width, r.height, cs.borderTopLeftRadius, bg, Color.parse(cs.color))) {
                 iconBar = inkDot = true;
+              } else if (r.width > 4 && r.height > 4 && r.width <= 20 && r.height <= 20 && accentFloor(bg, Color.parse(m.css))) {
+                m = { same: false, css: Color.toCss(accentFloor(bg, Color.parse(m.css))) }; // the green dot of "in stock" (orange.ro)
               } else if (r.width > 0 && r.height > 0 && Math.min(r.width, r.height) <= 4) {
                 const mp0 = Color.parse(m.css);
                 const line = mp0 && lineGray(mp0);
@@ -1902,7 +1909,8 @@
             }
             if (!from.stroke) addText('stroke', cs.stroke);
             for (const [name, css] of usePaintVars(el, cs)) addText(name, css);
-            if (el.localName === 'use' && cs.filter === 'none' && bgEff && Color.rgbToOklch(bgEff).l < 0.5 && darkSpriteUse(doc, st, el)) writes.push(['filter', SPRITE_LIGHT]);
+            const lit = el.localName === 'use' && cs.filter === 'none' && bgEff && Color.rgbToOklch(bgEff).l < 0.5 && darkSpriteUse(doc, st, el);
+            if (lit) writes.push(['filter', lit]);
           }
           // Darkening blend modes make light-on-dark content vanish (stripe's "Global GDP" eyebrow and
           // hairlines use multiply): use their lightening counterparts (4.46).
@@ -2003,7 +2011,9 @@
             if (pbg && pbg.a > 0) {
               const glyph = isMaskIcon(parseFloat(ps.width), parseFloat(ps.height), ps.maskImage) || (content === '""' && isCutIcon(ps)); // kth.se's menu icons (4.139)
               let m = glyph ? null : liftIfButton(el, pbg, pbgCss, mapCached('bg', pbgCss, pbg, null), cs.color);
-              if (glyph || isIconBar(parseFloat(ps.width), parseFloat(ps.height), pbg, bg && bg.a >= 0.99 && !iconBar ? bg : originalParentBg(st, win, el), ps.transform !== 'none' ? 5 : 8)) {
+              if (content === '""' && isLightSlash(ps, pbg) && (!bgEff || Color.rgbToOklch(bgEff).l < 0.5)) {
+                m = { same: true, css: pbgCss }; // half of a white X on a dimmed page (jetbrains.com's consent box)
+              } else if (glyph || isIconBar(parseFloat(ps.width), parseFloat(ps.height), pbg, bg && bg.a >= 0.99 && !iconBar ? bg : originalParentBg(st, win, el), ps.transform !== 'none' ? 5 : 8)) {
                 m = mapCached('text', pbgCss, pbg, bgEff); // a bar of an icon drawn by a pseudo (4.92)
               } else if (isSmallDot(parseFloat(ps.width), parseFloat(ps.height), ps.borderRadius) && content === '""' && !(el.textContent || '').trim() &&
                 (!bg || bg.a === 0) && Color.rgbToOklch(Color.parse(colorCss) || pbg).l >= 0.8 && Color.rgbToOklch(pbg).l >= 0.6) {
@@ -2315,7 +2325,7 @@
     try {
       revertBaseline(doc);
       getState(doc).htmlDone = true;
-      let all = withShadows(doc, [html, body].concat(Array.from(body.querySelectorAll('*'))));
+      let all = withShadows(doc, [html, body].concat(Array.from(body.querySelectorAll('*')), ...besideBody(html).map((el) => [el, ...el.querySelectorAll('*')])));
       // Content of closed menus waits until it opens, as in the batches: a theme learned a second time read all of
       // it (workspace.google.com: 12.7k elements instead of 3k, 4.104).
       if (typeof win.ResizeObserver === 'function') {
@@ -3920,6 +3930,7 @@
     watchPhotoText(a);
     if (doc.body && opts.initialPass !== false) {
       a.roots.add(doc.body);
+      for (const el of besideBody(doc.documentElement)) a.roots.add(el);
       scheduleFlush();
     }
     return true;
@@ -4416,6 +4427,21 @@
     return sameColor(Color.parse(win.getComputedStyle(beside).color), bg);
   }
 
+  const MARK_MAX_DROP = 0.2; // as ACCENT_MAX_DROP of theme.js for bigger accent boxes
+  /** Pure: the accent color `light` of a small mark darkened by the limit, when `dark` (its mapped color) is darker than that; else null. */
+  function accentFloor(light, dark) {
+    const o = Color.rgbToOklch(light);
+    if (light.a < 0.9 || o.c < BTN_MIN_C || o.l < 0.4 || o.l >= 0.8 || !dark || Color.rgbToOklch(dark).l >= o.l - MARK_MAX_DROP) return null;
+    const rgb = Color.oklchToRgb({ l: o.l - MARK_MAX_DROP, c: o.c, h: o.h });
+    return { r: Math.round(rgb.r), g: Math.round(rgb.g), b: Math.round(rgb.b), a: light.a };
+  }
+
+  /** Pure: a thin turned line in white or half white: on a light ground nobody would see it, so it was drawn on something dark. */
+  function isLightSlash(ps, color) {
+    const [w, h] = [parseFloat(ps.width), parseFloat(ps.height)];
+    return Math.min(w, h) <= 4 && Math.max(w, h) >= 8 && Math.max(w, h) <= 48 && isSlanted(ps.transform) && color.a >= 0.4 && Color.rgbToOklch(color).l >= 0.9;
+  }
+
   /** Pure: a computed transform that turns or skews the box (a slash made of a 1px box). */
   function isSlanted(transform) {
     const m = /^matrix\(([^)]+)\)$/.exec(transform || '');
@@ -4708,7 +4734,7 @@
   }
 
   /** Pure: is this box an inline text highlight? Inline-level, short text, a background of its own that differs from the parent's. */
-  function isTextHighlight({ tag, display, textLength, ownBg, parentBg }) {
+  function isTextHighlight({ tag, display, textLength, ownBg, parentBg, ink }) {
     if (/^(input|select|textarea|button|html|body)$/.test(tag || '')) return false;
     if (!/^inline/.test(display || '')) return false;
     if (!(textLength > 0 && textLength <= HL_MAX_CHARS)) return false;
@@ -4717,6 +4743,8 @@
     // An accent-colored inline-block is a button or badge (Moodle .btn-primary), not a text
     // highlight: it keeps its accent (4.37). Plain inline runs (code, mark) are highlights in any color.
     if (display !== 'inline' && a.c >= BTN_MIN_C && a.l >= 0.4) return false;
+    // Nor is a short white label on an accent color: a marker pen leaves dark text (ubbcluj.ro's red "Accept").
+    if (ink && a.c >= BTN_MIN_C && a.l >= 0.4 && a.l < 0.8 && textLength <= 40 && Color.rgbToOklch(ink).l >= 0.9) return false;
     const b = Color.rgbToOklch(parentBg);
     return Math.abs(a.l - b.l) > 0.005 || Math.abs(a.c - b.c) > 0.005;
   }
@@ -7403,46 +7431,55 @@
   // Colors set inside the file can't be reached by our styles: a flat dark drawing gets a filter that makes it light.
   const SPRITE_LIGHT = 'brightness(0) invert(0.88)';
   const SPRITES_MAX = 40; // different pictures per page
-  const SPRITE_FILE_MAX_BYTES = 300 * 1024;
+  const SPRITE_TURN = 'invert(1) hue-rotate(180deg)'; // for one in deep colors (anaf.ro's navy cookie)
+  const SPRITE_FILE_MAX_BYTES = 1024 * 1024; // anaf.ro's holds 760 KB of drawings
   const spriteFiles = new Map(); // address -> Promise of the text or null
-  /** Pure: whether the drawing `id` of this SVG file sets paint of its own and all of it is dark and gray-ish. Unit-tested. */
-  function isDarkSymbol(text, id) {
+  /**
+   * Pure: 'flat' when the drawing `id` of this SVG file sets paint of its own and all of it is dark and gray-ish,
+   * 'turn' when most of it is dark, some in a deep hue or beside white and gray (anaf.ro), else ''. Unit-tested.
+   */
+  function darkSymbol(text, id) {
     const esc = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const m = new RegExp('<(symbol|g|svg|path)\\b[^>]*\\sid=["\']' + esc + '["\'][^>]*>').exec(text);
-    if (!m) return false;
+    if (!m) return '';
     const end = m[1] === 'path' || m[0].endsWith('/>') ? m.index + m[0].length : text.indexOf('</' + m[1] + '>', m.index);
-    if (end < 0) return false;
-    const part = text.slice(m.index, end);
-    if (/<(style|image|linearGradient|radialGradient|pattern|mask|filter)\b|url\(/i.test(part)) return false;
-    let own = 0;
+    if (end < 0) return '';
+    const part = text.slice(m.index, end).replace(/\sclip-path=(["'])[^"']*\1/g, '');
+    if (/<(style|image|linearGradient|radialGradient|pattern|mask|filter)\b|url\(/i.test(part)) return '';
+    let own = 0, pale = 0, mid = 0, deep = 0;
     for (const p of part.matchAll(/[\s;"'](?:fill|stroke)\s*[=:]\s*["']?\s*([^"';>]+)/g)) {
       const v = p[1].trim();
       if (/^(none|transparent|inherit|currentcolor)$/i.test(v)) continue;
-      const c = Color.parse(/^black$/i.test(v) ? '#000' : v);
-      if (!c) return false;
+      const c = Color.parse(/^black$/i.test(v) ? '#000' : /^white$/i.test(v) ? '#fff' : v);
+      if (!c) return '';
       const o = Color.rgbToOklch(c);
-      if (o.l > 0.45 || o.c > 0.1) return false;
+      if (o.l > 0.45) {
+        if (o.c > 0.04) return '';
+        if (o.l > 0.85) pale++;
+        else mid++;
+      } else if (o.c > 0.1) deep++;
       own++;
     }
-    return own > 0;
+    if (!own || pale > own / 3 || mid > own / 2) return '';
+    return pale || mid || deep ? 'turn' : 'flat';
   }
-  /** Whether this <use> shows a dark drawing of another file. Asked for once; the element is read again when it is. */
+  /** The filter that makes the dark drawing of another file light which this <use> shows, or ''. Asked for once; the element is read again when it is. */
   function darkSpriteUse(doc, st, el) {
     const href = el.getAttribute('href') || el.getAttribute('xlink:href') || '';
     const at = href.indexOf('#');
-    if (at < 1 || at === href.length - 1) return false; // drawn from this page, or a whole file
+    if (at < 1 || at === href.length - 1) return ''; // drawn from this page, or a whole file
     const known = st.sprites.get(href);
     if (known) {
       if (known.els) known.els.add(el);
       return known.dark;
     }
-    if (st.sprites.size >= SPRITES_MAX || typeof fetch !== 'function') return false;
+    if (st.sprites.size >= SPRITES_MAX || typeof fetch !== 'function') return '';
     let file;
     try {
       file = new URL(href.slice(0, at), doc.baseURI);
-      if (!/^https?:$/.test(file.protocol) || file.origin !== new URL(doc.baseURI).origin) return false;
-    } catch (e) { return false; }
-    const entry = { els: new Set([el]), dark: false };
+      if (!/^https?:$/.test(file.protocol) || file.origin !== new URL(doc.baseURI).origin) return '';
+    } catch (e) { return ''; }
+    const entry = { els: new Set([el]), dark: '' };
     st.sprites.set(href, entry);
     if (!spriteFiles.has(file.href)) {
       const ctl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -7450,12 +7487,12 @@
         .then((res) => readLimited(res, ctl, SPRITE_FILE_MAX_BYTES, /svg/)).then((b) => b && b.text()).catch(() => null));
     }
     spriteFiles.get(file.href).then((text) => {
-      entry.dark = !!text && isDarkSymbol(text, href.slice(at + 1));
+      entry.dark = { flat: SPRITE_LIGHT, turn: SPRITE_TURN }[text ? darkSymbol(text, href.slice(at + 1)) : ''] || '';
       const els = Array.from(entry.els).filter((e) => e.isConnected);
       entry.els = null;
       if (entry.dark) readAgain(doc, els);
     });
-    return false;
+    return '';
   }
   /** Read the whole page again (the site removed our marks from its root). */
   function rereadPage(doc) {
@@ -7840,8 +7877,8 @@
   }
 
   const api = {
-    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 

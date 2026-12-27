@@ -869,3 +869,20 @@ test('isCaptionMark: a tiny white square beside white caption text (hotnews.ro, 
   assert.equal(A.isCaptionMark(box('10px', '10px'), c(200, 30, 30), { color: 'rgb(200, 30, 30)' }, win), false);
   assert.equal(A.isCaptionMark(box('10px', '10px'), c(255, 255, 255), null, win), false);
 });
+
+test('isLightSlash: half of a white X drawn with a turned line (jetbrains.com)', () => {
+  const turned = 'matrix(0.707107, 0.707107, -0.707107, 0.707107, 0, 0)';
+  const half = { r: 255, g: 255, b: 255, a: 0.5 };
+  assert.strictEqual(A.isLightSlash({ width: '32px', height: '2px', transform: turned }, half), true);
+  assert.strictEqual(A.isLightSlash({ width: '32px', height: '2px', transform: 'none' }, half), false);
+  assert.strictEqual(A.isLightSlash({ width: '32px', height: '2px', transform: turned }, { r: 40, g: 40, b: 40, a: 1 }), false);
+  assert.strictEqual(A.isLightSlash({ width: '12px', height: '12px', transform: turned }, half), false, 'a tooltip tail is a surface');
+});
+
+test('accentFloor: a small mark in an accent color is darkened by the limit at most (orange.ro)', () => {
+  const orange = { r: 255, g: 121, b: 0, a: 1 };
+  const out = A.accentFloor(orange, { r: 83, g: 35, b: 0, a: 1 });
+  assert.ok(out.r > 150 && out.b < 30, JSON.stringify(out));
+  assert.strictEqual(A.accentFloor(orange, { r: 230, g: 110, b: 0, a: 1 }), null);
+  assert.strictEqual(A.accentFloor({ r: 240, g: 240, b: 240, a: 1 }, { r: 20, g: 20, b: 20, a: 1 }), null);
+});

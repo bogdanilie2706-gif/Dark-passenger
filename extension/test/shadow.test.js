@@ -211,3 +211,10 @@ test('forcesSlotted: a component that forces a color on the elements put into it
   assert.strictEqual(A.forcesSlotted(root(rule('h2', 'important'))), false);
   assert.strictEqual(A.forcesSlotted(root(rule('::slotted([data-dp-id~="s2"])', 'important'))), false); // our own sheet
 });
+
+test('besideBody: boxes put beside <body> are found (mayoclinic.org)', () => {
+  const node = (localName, inner = []) => ({ localName, querySelectorAll: () => inner });
+  const p = node('p'), box = node('div', [p]);
+  const html = { children: [node('head', [node('style')]), node('style'), node('body', [node('div')]), box, node('script')] };
+  assert.deepStrictEqual(A.besideBody(html), [box]);
+});

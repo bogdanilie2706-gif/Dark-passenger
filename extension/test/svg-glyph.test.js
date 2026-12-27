@@ -191,14 +191,14 @@ test('usePaintVars: colors an svg hands to its <use> in custom properties (thepi
   assert.deepStrictEqual(A.usePaintVars({ ...el, querySelector: () => null }, cs), []);
 });
 
-test('isDarkSymbol: a drawing of a sprite file with dark paint of its own (savethechildren.org.uk)', () => {
+test('darkSymbol: a drawing of a sprite file with dark paint of its own (savethechildren.org.uk)', () => {
   const file = '<svg><symbol viewBox="0 0 24 24" fill="none" id="search"><path d="M0 0" fill="#303952" /></symbol>' +
     '<symbol id="plain"><path d="M0 0"/></symbol><symbol id="cur"><path fill="currentColor" d="M0 0"/></symbol>' +
     '<symbol id="two"><path fill="#000"/><path fill="#fff"/></symbol><symbol id="red"><path fill="#da291c"/></symbol>' +
     '<symbol id="st"><path style="fill:#111;stroke:none"/></symbol></svg>';
-  assert.strictEqual(A.isDarkSymbol(file, 'search'), true);
-  assert.strictEqual(A.isDarkSymbol(file, 'st'), true);
-  for (const id of ['plain', 'cur', 'two', 'red', 'missing', 'a(b']) assert.strictEqual(A.isDarkSymbol(file, id), false, id);
+  assert.strictEqual(A.darkSymbol(file, 'search'), 'flat');
+  assert.strictEqual(A.darkSymbol(file, 'st'), 'flat');
+  for (const id of ['plain', 'cur', 'two', 'red', 'missing', 'a(b']) assert.strictEqual(A.darkSymbol(file, id), '', id);
 });
 
 test('isToneOnTone: a glow in the color of its button is not ink (todoist.com)', () => {
@@ -252,4 +252,11 @@ test('glyphOnSvgShape: a sign in a drawing inside the drawing is judged with its
   const cache = new WeakMap();
   assert.strictEqual(A.glyphOnSvgShape(disc, win, cache, disc.fill), false, 'the disc turns light');
   assert.strictEqual(A.glyphOnSvgShape(sign, win, cache, sign.fill), 'paper', 'so the sign turns dark');
+});
+
+test('darkSymbol: a drawing in deep colors with a little white is turned over (anaf.ro)', () => {
+  const file = '<svg><symbol id="C"><g clip-path="url(#k)"><path fill="#002E80"/><path stroke="#002E80"/><path fill="#182636"/></g><path fill="white"/></symbol>' +
+    '<symbol id="disc"><circle fill="#002E80"/><path fill="#fff"/></symbol></svg>';
+  assert.strictEqual(A.darkSymbol(file, 'C'), 'turn');
+  assert.strictEqual(A.darkSymbol(file, 'disc'), '', 'a white sign on its disc is fine as it is');
 });

@@ -89,6 +89,9 @@ test('accent inline-block is a button, not a highlight; accent inline run still 
   const blue = { r: 15, g: 108, b: 191, a: 1 }; // Moodle .btn-primary
   assert.strictEqual(isTextHighlight({ tag: 'a', display: 'inline-block', textLength: 7, ownBg: blue, parentBg: white }), false);
   assert.strictEqual(isTextHighlight({ tag: 'mark', display: 'inline', textLength: 7, ownBg: { r: 255, g: 230, b: 0, a: 1 }, parentBg: white }), true);
+  const red = { r: 230, g: 77, b: 56, a: 1 };
+  assert.strictEqual(isTextHighlight({ tag: 'a', display: 'inline', textLength: 6, ownBg: red, parentBg: white, ink: white }), false);
+  assert.strictEqual(isTextHighlight({ tag: 'span', display: 'inline', textLength: 6, ownBg: red, parentBg: white, ink: { r: 0, g: 0, b: 0, a: 1 } }), true);
   assert.strictEqual(isTextHighlight({ tag: 'code', display: 'inline-block', textLength: 7, ownBg: chip, parentBg: white }), true);
 });
 
