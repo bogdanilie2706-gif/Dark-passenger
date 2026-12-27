@@ -58,6 +58,7 @@ or load `extension/manifest.json` from `about:debugging` → *This Firefox* → 
 | When do pictures show, and how long are the frames, extension off and on | `cd collector && node image-times.mjs <url>... [--runs 3]` |
 | How long do our own functions take while a page opens and scrolls | `cd collector && node func-times.mjs <url>... [--slow] [--names all] [--top N]` |
 | When does a visitor see the final theme, two versions in turns (first and later visit) | `cd collector && node theme-times.mjs <url>... --ref <revision or folder> [--rounds 3]` (alone, on AC) |
+| Which step of darkening a PDF page is slow, and is the result the same picture | `cd collector && node pdf-profile.mjs <id>:<page>... [--hash]` |
 | How much of our time is pure calculation that another thread could do | `cd collector && node thread-share.mjs <url>...` |
 | "Force dark theme" on sites with their own dark theme | `cd collector && node force-check.mjs <url>...` (same look from a light and a dark browser preference) |
 | End-to-end check in Firefox | `cd collector && node ext-check.js <url>` |

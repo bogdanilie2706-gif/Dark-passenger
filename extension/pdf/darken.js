@@ -293,6 +293,26 @@
 
   /** Share of a pixel box's samples (~40x40 grid) whose OKLab L is below `maxL`. */
   // `except`: boxes that do not count (photos lying on a dark panel, 7.45).
+  const ON_VIVID_SIDE = 0.8; // of a side
+  /** Does this box lie on a vivid fill that stays bright: two opposite sides (7.46)? A dark label box there is part of that design. */
+  function isOnVividFill(data, w, h, box) {
+    const [x0, y0, x1, y1] = [Math.floor(box[0]) - 3, Math.floor(box[1]) - 3, Math.ceil(box[2]) + 2, Math.ceil(box[3]) + 2];
+    const side = (ax, ay, bx, by) => {
+      const n = Math.max(bx - ax, by - ay);
+      let vivid = 0;
+      for (let k = 0; k <= n; k += 2) {
+        const x = ax === bx ? ax : ax + k;
+        const y = ay === by ? ay : ay + k;
+        if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        const i = (y * w + x) * 4;
+        const o = rgbToOklab(data[i], data[i + 1], data[i + 2]);
+        if (o[0] >= ACCENT_MIN_L && accentWeight(o[1], o[2]) >= 1) vivid++;
+      }
+      return vivid >= ON_VIVID_SIDE * (Math.floor(n / 2) + 1);
+    };
+    return (side(x0, y0, x0, y1) && side(x1, y0, x1, y1)) || (side(x0, y0, x1, y0) && side(x0, y1, x1, y1));
+  }
+
   function darkShare(data, w, h, box, maxL, except = []) {
     const x0 = Math.max(0, Math.floor(box[0]));
     const y0 = Math.max(0, Math.floor(box[1]));
@@ -828,6 +848,7 @@
   const GAP_SOLID = 0.85; // of its box: a white spot this full between two fills is the gap between them, not a letter
   const OUTLINE = 0.55; // of `thin`: how far the paper can be from the dark side of a shape's outline
   const FILL_NOISE = 48; // RGB steps: a speck this close to the fill around it is noise
+  const SHADE_INK = 0.25; // part of black in such a shade
   const NEAR = 3; // px: how far an edge pixel looks for the fills beside it
   // The part of the page with colored pixels, with room around it: [x0, y0, x1, y1] or null.
   function coloredBox(data, w, h, tint, room) {
@@ -1005,6 +1026,9 @@
             if (!c || gap.has(c) || kind[Y * w + X] !== 2) continue;
             const [m, f] = [means[a], means[c]];
             if (Math.abs(m[0] - f[0]) + Math.abs(m[1] - f[1]) + Math.abs(m[2] - f[2]) <= FILL_NOISE) { noise.add(a); break; }
+            // ... or the soft middle of a dark letter on that fill, a shade of it: ink, not a fill of its own (7.46).
+            const u = unmix(m, f, f, 0);
+            if (u.ink >= SHADE_INK && u.off <= MIX_NOISE * MIX_NOISE * 4) { noise.add(a); break; }
           }
         }
       }
@@ -1128,7 +1152,7 @@
     }
     const kept = new Uint8Array(size);
     for (let p = 0; p < size; p++) if (kind[p] === 2 && keepArea[area[p]]) kept[p] = 1;
-    return { kind, near, dist, white, kept, area, means, skipped, line: new Uint8Array(size), outline: Math.max(4.4, OUTLINE * thin), reach: 2 * (thin + NEAR) };
+    return { kind, near, dist, white, kept, area, means, skipped, mixes: new Map(), line: new Uint8Array(size), outline: Math.max(4.4, OUTLINE * thin), reach: 2 * (thin + NEAR) };
   }
 
   const INK_FILL_L = 0.35; // a neutral area darker than this is ink
@@ -1262,30 +1286,36 @@
     const row = w * 4;
     if ((x < 3 || same(i - 12)) && (x + 3 >= w || same(i + 12)) && (y < 3 || same(i - 3 * row)) && (y + 3 >= h || same(i + 3 * row))
       && (x < 6 || y < 6 || same(i - 6 * row - 24)) && (x + 6 >= w || y + 6 >= h || same(i + 6 * row + 24))) return mapped(r, g, b);
-    const sum = [0, 0, 0];
+    const area = map.area;
+    const own = area[p];
+    let s0 = 0, s1 = 0, s2 = 0;
     let n = 0;
     let noisy = false;
-    for (let dy = -6; dy <= 6; dy += 3) {
-      for (let dx = -6; dx <= 6; dx += 3) {
-        const X = x + dx;
-        const Y = y + dy;
-        if (X < 0 || X >= w || Y < 0 || Y >= h) continue;
+    for (let Y = y - 6; Y <= y + 6; Y += 3) {
+      if (Y < 0 || Y >= h) continue;
+      for (let X = x - 6; X <= x + 6; X += 3) {
+        if (X < 0 || X >= w) continue;
         const q = Y * w + X;
+        if (area[q] !== own) continue;
         const j = q * 4;
-        if (map.area[q] !== map.area[p] || Math.abs(src[j] - src[i]) + Math.abs(src[j + 1] - src[i + 1]) + Math.abs(src[j + 2] - src[i + 2]) > FLAT_STEP) continue;
-        if (src[j] !== src[i] || src[j + 1] !== src[i + 1] || src[j + 2] !== src[i + 2]) noisy = true;
-        sum[0] += src[j]; sum[1] += src[j + 1]; sum[2] += src[j + 2];
+        const R = src[j], G = src[j + 1], B = src[j + 2];
+        const off = Math.abs(R - r) + Math.abs(G - g) + Math.abs(B - b);
+        if (off > FLAT_STEP) continue;
+        if (off) noisy = true;
+        s0 += R; s1 += G; s2 += B;
         n++;
       }
     }
-    if (!noisy) return mapped(src[i], src[i + 1], src[i + 2]);
-    const m = sum.map((v) => Math.round(v / n));
-    return mapped(m[0], m[1], m[2]).map((v, k) => v + src[i + k] - m[k]);
+    if (!noisy) return mapped(r, g, b);
+    const m0 = Math.round(s0 / n), m1 = Math.round(s1 / n), m2 = Math.round(s2 / n);
+    const v = mapped(m0, m1, m2);
+    return [v[0] + r - m0, v[1] + g - m1, v[2] + b - m2];
   }
 
   // A pixel beside or between fills, at least one of them colored: see fillMap. Its new color, or null = map it plainly.
   function mixPixel(map, src, w, h, x, y, mapped, page, light) {
-    const m = readMix(map, src, w, h, x, y, mapped);
+    const known = map.mixes.get(y * w + x); // read for the lines already
+    const m = known !== undefined ? known : readMix(map, src, w, h, x, y, mapped);
     // Slivers of the fill inside a kept black shape: designed, like the shape.
     if (m === 0) return map.kept[map.near[y * w + x]] ? Array.from(src.subarray((y * w + x) * 4, (y * w + x) * 4 + 3)) : null;
     if (!m) return null;
@@ -1382,7 +1412,7 @@
       for (let dy = Math.max(-to, -y); dy <= y1; dy++) {
         const inner = from && Math.abs(dy) < from;
         for (let dx = x0, q = p + dy * w + x0; dx <= x1; dx++, q++) {
-          if (inner && dx > -from && dx < from) continue;
+          if (inner && dx > -from && dx < from) { q += from - 1 - dx; dx = from - 1; continue; }
           if (!from && white[q] === 2) divider = true;
           const k = kind[q];
           if ((k !== 1 && k !== 2) || area[q] === areaA) continue;
@@ -1456,6 +1486,7 @@
 
   // A dark line that runs from a colored shape out onto the paper (an arrow) turns light there; it
   // does so along its whole length on shapes that keep their dark design (7.23).
+  const MIXES_MAX = 60000; // pixels kept in memory for mixPixel
   const LINE_INK = 0.3;
   const LINE_PX = 5; // on the paper and on the shape
   /** A straight stroke (an arrow, a dash) or a few thin joined lines, not a word. */
@@ -1492,6 +1523,7 @@
       const j = near[p] * 4;
       if (src[i] + src[i + 1] + src[i + 2] >= src[j] + src[j + 1] + src[j + 2] - 60) continue; // not darker: no ink
       const m = readMix(map, src, w, h, p % w, Math.floor(p / w), mapped);
+      if (map.mixes.size < MIXES_MAX) map.mixes.set(p, m);
       if (!m) { ink[p] = 1; continue; }
       if (!m.dark || m.ink < LINE_INK) continue;
       ink[p] = kind[m.a] === 1 ? (m.darkA ? 1 : 3) : map.kept[m.a] ? 2 : 3;
@@ -2239,7 +2271,7 @@
     return kept;
   }
 
-  const api = { keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isLetterHole, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
+  const api = { keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, isOnVividFill, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isLetterHole, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DPPdfDark = api;
 })(typeof self !== 'undefined' ? self : this);

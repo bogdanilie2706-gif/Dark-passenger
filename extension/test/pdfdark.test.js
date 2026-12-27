@@ -469,3 +469,49 @@ test('the hole of a letter in a logo is paper, a white sign on a button is not (
   const badge = draw((x, y) => (inBox(x, y, [14, 8, 53, 47]) && !inBox(x, y, sign)) || inBox(x, y, [60, 10, 68, 45]));
   assert.strictEqual(D.isLetterHole(badge, w, h, comp(...sign), sign, blue), false);
 });
+
+test('isOnVividFill: a dark label box on a green page, also at its top edge; not one on white paper (7.46)', () => {
+  const w = 200, h = 200;
+  const page = (ground) => {
+    const d = new Uint8ClampedArray(w * h * 4).fill(255);
+    for (let y = 20; y < h; y++) for (let x = 10; x < 190; x++) d.set([...ground, 255], (y * w + x) * 4);
+    for (let y = 20; y < 70; y++) for (let x = 40; x < 90; x++) d.set([44, 46, 53, 255], (y * w + x) * 4);
+    return d;
+  };
+  assert.strictEqual(D.isOnVividFill(page([147, 188, 60]), w, h, [40, 20, 90, 70]), true);
+  assert.strictEqual(D.isOnVividFill(page([255, 255, 255]), w, h, [40, 20, 90, 70]), false);
+  assert.strictEqual(D.isOnVividFill(page([30, 60, 120]), w, h, [40, 20, 90, 70]), false);
+});
+
+test('darkenPixels: the soft middle of a dark "g" on a bright fill stays ink (7.46)', () => {
+  // A real letter (14 x 18 px, RGB) of a brochure's back page, on its green.
+  const g = [
+    '93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c',
+    '93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c',
+    '93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c',
+    '93bb3c93bb3c93bb3c93bb3c84a63a6177385b6e37536537414b365365375b6e377693397693394d5c36',
+    '4d5c3693bb3c93bb3c7693393034344d5c367693394753362c2e353034343034345b6e375b6e372c2e35',
+    '2c2e357d9d3a93bb3c3b43362c2e3584a63a93bb3c8bb03a3034342c2e3593bb3c93bb3c93bb3c5b6e37',
+    '2c2e355b6e3793bb3c2c2e35353b3593bb3c93bb3c93bb3c414b362c2e358bb03a93bb3c93bb3c5b6e37',
+    '2c2e3553653793bb3c353b352c2e3584a63a93bb3c93bb3c3b43363b43368bb03a93bb3c93bb3c5b6e37',
+    '2c2e3561773893bb3c6f89392c2e354753368bb03a68803930343476933993bb3c93bb3c93bb3c5b6e37',
+    '2c2e357d9d3a93bb3c84a63a3b4336414b36414b365365377d9d3a93bb3c93bb3c93bb3c93bb3c5b6e37',
+    '53653793bb3c93bb3c3034342c2e35414b36414b36414b36414b365b6e3784a63a93bb3c93bb3c4d5c36',
+    '8bb03a93bb3c93bb3c6177382c2e352c2e352c2e352c2e352c2e352c2e352c2e358bb03a4d5c362c2e35',
+    '93bb3c93bb3c93bb3c414b365b6e3793bb3c7693398bb03a8bb03a4d5c362c2e356f893993bb3c93bb3c',
+    '93bb3c93bb3c6880392c2e358bb03a93bb3c93bb3c93bb3c93bb3c6f89392c2e3584a63a93bb3c93bb3c',
+    '93bb3c93bb3c6880392c2e3547533684a63a93bb3c8bb03a6f8939353b3561773893bb3c93bb3c93bb3c',
+    '93bb3c93bb3c93bb3c5b6e373b43362c2e352c2e353034344753366f893993bb3c93bb3c93bb3c93bb3c',
+    '93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c',
+    '93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c93bb3c',
+  ];
+  const w = 816, h = 960;
+  const d = new Uint8ClampedArray(w * h * 4);
+  for (let p = 0; p < w * h; p++) d.set([...Buffer.from(g[0].slice(0, 6), 'hex'), 255], p * 4);
+  g.forEach((row, y) => Buffer.from(row, 'hex').forEach((v, k) => { d[((300 + y) * w + 300 + Math.floor(k / 3)) * 4 + (k % 3)] = v; }));
+  const before = d.slice();
+  D.darkenPixels(d, w, h);
+  let lighter = 0;
+  for (let p = 0; p < w * h; p++) if (d[p * 4] + d[p * 4 + 1] + d[p * 4 + 2] > before[p * 4] + before[p * 4 + 1] + before[p * 4 + 2] + 60) lighter++;
+  assert.strictEqual(lighter, 0);
+});
