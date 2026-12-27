@@ -351,3 +351,9 @@ test('keepsBrightCta: a dark gray label on yellow counts as dark (python.org Don
   assert.ok(A.keepsBrightCta({ r: 255, g: 211, b: 67, a: 1 }, { r: 77, g: 77, b: 77 }));
   assert.ok(!A.keepsBrightCta({ r: 255, g: 211, b: 67, a: 1 }, { r: 120, g: 120, b: 120 }));
 });
+
+test('blackPaint: a color recipe without brightness(0), for files that are black (4.49, goldsmiths.co.uk)', () => {
+  const chain = 'invert(0.07) sepia(0.07) saturate(10.32) hue-rotate(295deg) brightness(0.96) contrast(0.86)';
+  assert.strictEqual(A.blackPaint(chain), 'brightness(0) ' + chain);
+  for (const f of ['invert(1)', 'none', '', 'url(#recolor)', 'drop-shadow(0 0 1px red)', 'brightness(0) sepia(1)']) assert.strictEqual(A.blackPaint(f), null, f);
+});

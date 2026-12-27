@@ -903,3 +903,23 @@ test('accentFloor: a small mark in an accent color is darkened by the limit at m
   assert.strictEqual(A.accentFloor(orange, { r: 230, g: 110, b: 0, a: 1 }), null);
   assert.strictEqual(A.accentFloor({ r: 240, g: 240, b: 240, a: 1 }, { r: 20, g: 20, b: 20, a: 1 }), null);
 });
+
+test('isNamedLogo: a tall sidebar logo only when its class or alt says so (4.49, Sphinx docs)', () => {
+  assert.strictEqual(A.isNamedLogo('_static/requests-sidebar.png', 'Requests logo', 'logo', 200, 256), true);
+  assert.strictEqual(A.isNamedLogo('_static/logo.png', '', '', 200, 256), false);
+  assert.strictEqual(A.isNamedLogo('a.png', 'Logo', '', 400, 300), false);
+  assert.strictEqual(A.isNamedLogo('a.png', 'catalogo', '', 200, 256), false);
+});
+
+test('hasFreeLettering: flat black letters on see-through paper; not outlines around colors or a shaded cut-out (4.49, Flask)', () => {
+  const w = 80, h = 40;
+  const px = (f) => { const d = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = f(x, y); if (c) d.set(c, (y * w + x) * 4); } return d; };
+  const bar = (x, y) => x > 35 && x < 75 && y > 8 && y < 32 && x % 10 < 5;
+  const mark = (x, y) => x > 3 && x < 28 && y > 5 && y < 35;
+  assert.strictEqual(A.hasFreeLettering(px((x, y) => (bar(x, y) ? [0, 0, 0, 255] : mark(x, y) ? [60, 150, 170, 255] : null)), w, h), true);
+  // a cartoon: colored inside, black line around it
+  const inside = (x, y, m) => x > 10 + m && x < 70 - m && y > 5 + m && y < 35 - m;
+  assert.strictEqual(A.hasFreeLettering(px((x, y) => (inside(x, y, 4) ? [250, 190, 60, 255] : inside(x, y, 0) ? [0, 0, 0, 255] : null)), w, h), false);
+  assert.strictEqual(A.hasFreeLettering(px((x, y) => (inside(x, y, 0) ? [x % 55, x % 55, x % 55, 255] : null)), w, h), false);
+  assert.strictEqual(A.hasFreeLettering(px((x, y) => (bar(x, y) ? [0, 0, 0, 255] : [255, 255, 255, 255])), w, h), false);
+});

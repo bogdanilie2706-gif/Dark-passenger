@@ -226,3 +226,12 @@ test('coloredStrip: the mean color of a green header strip; null for a pale, a g
   assert.strictEqual(coloredStrip(px([90, 90, 90], [70, 70, 70])), null);
   assert.strictEqual(coloredStrip(px([110, 170, 10], [250, 255, 240]), base), null);
 });
+
+test('isLightShapePixels: a pale see-through shape on nothing; not a photo cut-out, a few specks or a dark shape (4.49, visitcluj.ro)', () => {
+  const { isLightShapePixels } = require('../lib/apply.js');
+  const px = (f) => new Uint8ClampedArray(Array.from({ length: 400 }, (_, i) => f(i)).flat());
+  assert.strictEqual(isLightShapePixels(px((i) => (i < 240 ? [230, 242, 242, 171] : [0, 0, 0, 0]))), true);
+  assert.strictEqual(isLightShapePixels(px((i) => (i < 40 ? [230, 242, 242, 171] : [0, 0, 0, 0]))), false);
+  assert.strictEqual(isLightShapePixels(px((i) => (i < 240 ? [i, 200, 200, 255] : [0, 0, 0, 0]))), false);
+  assert.strictEqual(isLightShapePixels(px((i) => (i < 240 ? [20, 40, 90, 255] : [0, 0, 0, 0]))), false);
+});

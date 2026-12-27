@@ -5638,7 +5638,9 @@
 
   /** Pure (4.94): a picture that says it is a logo (src, alt or class) up to 400x160 (ietf.org's 131x75 mark). */
   function isNamedLogo(src, alt, cls, w, h, link) {
-    if (!(w > 0 && h > 0 && h <= 160)) return false;
+    if (!(w > 0 && h > 0 && h <= 320)) return false;
+    // A tall one in a sidebar, called a logo by the page itself (Sphinx docs: python-requests.org, 200x256).
+    if (h > 160) return w <= 260 && [alt, cls].some((t) => /(^|[\s_-])logo($|[\s_-])/i.test(t || ''));
     // A home link that says so holds nothing but the logo: wider ones too (lunduniversity.lu.se, 530x109).
     return (w <= 400 && (/logo/i.test([src, alt, cls].filter(Boolean).join(' ')) || HOME_LINK.test(link || ''))) || (w <= 640 && w >= 2 * h && /logo/i.test(link || ''));
   }
@@ -5771,6 +5773,33 @@
     }
     return c && { r: Math.round(c[0] * 255), g: Math.round(c[1] * 255), b: Math.round(c[2] * 255), a: 1 };
   }
+  /**
+   * Pure: the same recipe without its first step, for files that are black already (goldsmiths.co.uk's header icons):
+   * the chain with brightness(0) in front, when that paints dark; else null. Unit-tested.
+   */
+  function blackPaint(filter) {
+    if (!filter || filter === 'none' || filterPaint(filter)) return null;
+    const full = 'brightness(0) ' + filter;
+    return paintsDark(full) ? full : null;
+  }
+  /** Is all the ink of this small picture black? False when it can't be read. */
+  function isBlackIcon(doc, img, r) {
+    if (!(r.width > 0 && r.height > 0 && r.width <= 64 && r.height <= 64) || isUnreadable(img.currentSrc, img.crossOrigin, doc.URL)) return false;
+    try {
+      const canvas = doc.createElement('canvas');
+      canvas.width = canvas.height = 24;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, 24, 24);
+      const d = ctx.getImageData(0, 0, 24, 24).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 40) continue; // thin lines are half see-through in the small sample
+        n++;
+        if (Math.max(d[i], d[i + 1], d[i + 2]) > 40) return false;
+      }
+      return n > 0 && n < 0.9 * 576;
+    } catch (e) { return false; }
+  }
   /** Pure: does this filter paint in a dark color? */
   function paintsDark(filter) {
     const c = filterPaint(filter);
@@ -5861,6 +5890,10 @@
     // Its rule may be in a file we can't read: the turned filter goes on the element itself.
     withPaused(() => {
       markOrig(img);
+      if (inline === 'img') { // like invertIcon: not a change of the pass, which would take it back when it reads the picture
+        img.style.setProperty('filter', `${filter} invert(1) hue-rotate(180deg)`, 'important');
+        return;
+      }
       let w = st.written.get(img);
       if (!w) st.written.set(img, (w = new Map()));
       img.style.setProperty('filter', `${filter} invert(1) hue-rotate(180deg)`, 'important');
@@ -6107,7 +6140,13 @@
       const view = doc.defaultView;
       siteFilter = view ? (pre ? pre.filter : view.getComputedStyle(img).filter) : '';
       if (keepsSiteFilter(siteFilter)) {
-        liftPaintedIcon(doc, img, siteFilter);
+        const black = blackPaint(siteFilter);
+        const box = pre ? pre.rect : img.getBoundingClientRect();
+        if (!black) liftPaintedIcon(doc, img, siteFilter);
+        else if (!(box.width > 0 && box.height > 0)) {
+          checkWhenShown(doc, img);
+          return 'hidden';
+        } else if (isBlackIcon(doc, img, box)) liftPaintedIcon(doc, img, black, 'img');
         return 'checked';
       }
     }
@@ -6801,6 +6840,74 @@
     return 'queued';
   }
 
+  const LETTER_MIN_SHARE = 0.04; // of the picture is ink
+  const LETTER_FREE = 0.85; // of the ink's outline borders on nothing
+  /**
+   * Pure: a picture on see-through paper with flat black lettering standing free in it (Flask's 470 px name beside its
+   * blue mark, 4.49): unreadable on a dark page. A cartoon's black outlines border on its colors, a cut-out product has
+   * many dark shades: both stay. Unit-tested.
+   */
+  function hasFreeLettering(data, w, h) {
+    const n = w * h;
+    let clear = 0;
+    let ink = 0;
+    let flat = 0;
+    let free = 0;
+    let bound = 0;
+    if (![0, w - 1, (h - 1) * w, n - 1].some((i) => data[i * 4 + 3] < 20)) return false; // most photos stop here
+    const isInk = (i) => data[i * 4 + 3] >= 200 && Math.max(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]) < 60;
+    let first = null;
+    for (let i = 0; i < n; i++) {
+      if (data[i * 4 + 3] < 20) { clear++; continue; }
+      if (!isInk(i)) continue;
+      ink++;
+      const v = data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2];
+      if (first === null) first = v;
+      if (Math.abs(v - first) <= 24) flat++;
+      const x = i % w;
+      // Past the smooth edge: what is there three pixels on, right and down.
+      for (const [ok, step] of [[x + 3 < w, 1], [i + 3 * w < n, w], [x >= 3, -1], [i >= 3 * w, -w]]) {
+        if (!ok || isInk(i + step)) continue;
+        bound++;
+        if (data[(i + 3 * step) * 4 + 3] < 128 || isInk(i + 3 * step) || isInk(i + 2 * step)) free++;
+      }
+    }
+    return clear >= 0.3 * n && ink >= LETTER_MIN_SHARE * n && flat >= 0.9 * ink && free >= LETTER_FREE * bound;
+  }
+
+  /** Its black ink turned light, but not inside the colored mark; white and colors stay (Flask's white horn). In place. */
+  function liftLetteringPixels(data, w, h) {
+    const keep = colorMarkMask(data, w, h);
+    for (let i = 0; i < w * h; i++) {
+      const k = i * 4;
+      if (!data[k + 3] || (keep && keep[i])) continue;
+      const hi = Math.max(data[k], data[k + 1], data[k + 2]);
+      if (hi >= 128 || hi - Math.min(data[k], data[k + 1], data[k + 2]) > 24) continue;
+      for (let c = 0; c < 3; c++) data[k + c] = Math.round(240 - data[k + c] * 0.6);
+    }
+    return true;
+  }
+  const LETTER_SAMPLE = 320; // px, the long side
+  /** The same for a picture of the page: the small sample says whether a finer one is worth drawing. */
+  function freeLettering(doc, img, data, w, h) {
+    let clear = 0;
+    let dark = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 20) clear++;
+      else if (Math.max(data[i], data[i + 1], data[i + 2]) < 60) dark++;
+    }
+    if (clear < 0.25 * w * h || dark < 0.5 * LETTER_MIN_SHARE * w * h) return false;
+    const k = LETTER_SAMPLE / Math.max(w, h);
+    const W = Math.round(w * k);
+    const H = Math.round(h * k);
+    const canvas = doc.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, W, H);
+    return hasFreeLettering(ctx.getImageData(0, 0, W, H).data, W, H);
+  }
+
   /** Pure: a wide, low strip (a line of lettering), not a diagram. */
   const isBannerShaped = (w, h) => w >= 4 * h && h <= 160;
   function dimWhiteBoxImage(doc, img, r) {
@@ -6819,6 +6926,8 @@
     } catch (e) {
       return 'tainted';
     }
+    if (freeLettering(doc, img, data, w, h) && !madeForDark(doc, img, { lightFrac: 0 }, null) && !onDarkGround(getState(doc), doc.defaultView, img) &&
+      !overPicture(getState(doc), doc.defaultView, img) && recolorIcon(doc, img, img, 0, 0, { pixels: liftLetteringPixels })) return 'recolored';
     if (!isWhiteBoxPixels(data, w, h)) return 'checked';
     // A site's name across the page, drawn on white paper (loveandlemons.com, 795x128): like a small flat logo.
     if (isBannerShaped(r.width, r.height) && isFlatWhiteLogo(data, w, h) && recolorIcon(doc, img, img, 0, 0, { clearWhite: true })) return 'recolored';
@@ -7012,6 +7121,19 @@
       if (Color.rgbToOklch({ r: data[i * 4], g: data[i * 4 + 1], b: data[i * 4 + 2] }).l >= minL) light++;
     }
     return light >= n * share;
+  }
+  const SHAPE_MIN_SHARE = 0.2;
+  /** Pure: a pale shape with see-through paper around it (visitcluj.ro's hills behind its texts, opacity 0.67). Unit-tested. */
+  function isLightShapePixels(data) {
+    const n = Math.floor(data.length / 4);
+    let seen = 0;
+    let light = 0;
+    for (let i = 0; i < n; i++) {
+      if (data[i * 4 + 3] < 40) continue;
+      seen++;
+      if (Color.rgbToOklch({ r: data[i * 4], g: data[i * 4 + 1], b: data[i * 4 + 2] }).l >= GROUND_MEAN_L) light++;
+    }
+    return seen >= n * SHAPE_MIN_SHARE && light >= seen * 0.97;
   }
   /**
    * Pure: the mean color of a sampled picture that is a light surface nearly everywhere, or null. Such a picture stays,
@@ -7383,7 +7505,7 @@
               light = groundUnderTexts(ctx.getImageData(0, 0, TEXTURE_SAMPLE, TEXTURE_SAMPLE).data, TEXTURE_SAMPLE, texts);
             }
           }
-          ground = !drop && isLightGroundPixels(data);
+          ground = !drop && (isLightGroundPixels(data) || (darkText && /cover|contain|100%/.test(cs.backgroundSize) && isLightShapePixels(data)));
           mid = !drop && !ground && darkText && isLightGroundPixels(data, MID_GROUND_L, MID_GROUND_SHARE);
         }
       } catch (e) { drop = false; }
@@ -8168,7 +8290,7 @@
 
   const api = {
     addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isLightShapePixels, hasFreeLettering, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 
