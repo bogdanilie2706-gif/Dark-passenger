@@ -107,6 +107,10 @@ test('isMotionOnly: moving or fading is ignored, colors and sizes are not (4.80)
   assert.ok(!A.isMotionOnly('transform: none; color: red', 'transform: none; color: blue'));
   assert.ok(!A.isMotionOnly('background-color: white !important; left: 1px', 'left: 2px')); // our override wiped
   assert.ok(!A.isMotionOnly('border-left: 1px solid red', 'border-left: 1px solid blue'));
+  assert.ok(A.isMotionOnly('color: red', 'color: red; --_motion-delay-factor: 4;')); // zoo.ch, 4.206
+  assert.ok(A.isMotionOnly('--stagger-step: 100ms', '--stagger-step: 0.2s'));
+  assert.ok(!A.isMotionOnly('', '--delayed: 4')); // another word
+  assert.ok(!A.isMotionOnly('', '--fade-duration: var(--x)'));
   assert.ok(!A.isMotionOnly('--left: 1px', '--left: 2px'));
   assert.ok(!A.isMotionOnly('display: none', 'display: block'));
 });

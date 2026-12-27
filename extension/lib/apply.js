@@ -163,8 +163,11 @@
   // them on every frame (stripe.com's logo carousel: transform on a <ul> with 175 descendants).
   const MOTION_DECL = /(^|;)\s*(?:-webkit-|-moz-)?(?:transform(?:-[a-z]+)?|translate|rotate|scale|perspective(?:-origin)?|opacity|top|right|bottom|left|inset(?:-[a-z-]+)?|will-change|offset(?:-[a-z]+)?|clip-path|background-position(?:-[xy])?|stroke-dash(?:offset|array)|transition(?:-[a-z]+)?|animation(?:-[a-z-]+)?|margin(?:-[a-z-]+)?|z-index|aspect-ratio|cursor|pointer-events|user-select)\s*:[^;]*(?=;|$)/gi;
 
+  // When an animation starts and how long it takes, stored for it in a variable (zoo.ch: --_motion-delay-factor: 4, 4.206).
+  const TIMING_NAME = /^--[\w-]*(?:delay|duration|stagger|easing)(?![a-z])[\w-]*$/i;
+  const TIMING_VAR = /(^|;)\s*--[\w-]*(?:delay|duration|stagger|easing)(?![a-z])[\w-]*\s*:\s*-?[\d.]+(?:m?s)?\s*(?=;|$)/gi;
   function withoutMotion(style) {
-    return (style || '').replace(MOTION_DECL, '$1').replace(/[;\s]+/g, ' ').trim();
+    return (style || '').replace(TIMING_VAR, '$1').replace(MOTION_DECL, '$1').replace(/[;\s]+/g, ' ').trim();
   }
 
   /** Pure: do two values of a style attribute differ only in properties that move or fade? */
@@ -236,7 +239,7 @@
   const motionProps = new Map(); // property name -> it only moves, fades or spaces
   function movesOnly(prop) {
     let is = motionProps.get(prop);
-    if (is === undefined) motionProps.set(prop, (is = !prop.startsWith('--') && (LAYOUT_ONLY.test(prop) || withoutMotion(prop + ': 0') === '')));
+    if (is === undefined) motionProps.set(prop, (is = prop.startsWith('--') ? TIMING_NAME.test(prop) : (LAYOUT_ONLY.test(prop) || withoutMotion(prop + ': 0') === '')));
     return is;
   }
   /**
@@ -2523,9 +2526,25 @@
       const n = style[i];
       if (!re.test(n) || n.includes('radius')) continue;
       if (n.startsWith('--') && !customPropMayColor(style, n)) continue;
+      if (/filter$/.test(n) && isMotionFilter(style, n)) continue;
       return true;
     }
     return false;
+  }
+  /**
+   * Pure: a filter that only belongs to a movement: a blur, or the `none` that ends it in a rule that also sets an
+   * animation or a position (zoo.ch's cards sliding in, 4.206). `none` by itself may switch a gray logo back to color.
+   */
+  function isMotionFilter(style, name) {
+    let v = typeof style.getPropertyValue === 'function' ? style.getPropertyValue(name).trim() : '';
+    if (v === 'none') return Array.from(style).some((p) => /^(animation|inset)(-|$)/.test(p));
+    let depth = 0;
+    v = v.replace(/[^]/g, (ch) => { // what stands outside all brackets: the names of the filters
+      if (ch === '(') return depth++ ? '' : '(';
+      if (ch === ')') return --depth ? '' : ')';
+      return depth ? '' : ch;
+    });
+    return /^(blur\(\)\s*)+$/.test(v);
   }
 
   /** Pure, CSS nesting: the full selector of a rule inside `outer`: '&' (or an implied descendant) is :is(outer). */
@@ -2761,6 +2780,7 @@
     const found = new Set();
     for (const c of changed) {
       const sels = idx.color.get(c);
+      if (!sels && idx.named && !idx.named.has(c)) return null;
       if (!sels) continue;
       if (sels.tooMany) return null;
       const esc = escape(c).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -2882,7 +2902,7 @@
     if (!changed.length) return true; // rewritten with the same tokens (frameworks do this)
     const idx = getIdx();
     if (!idx || classAttrFlips(idx, r.oldValue, t.getAttribute('class'))) return false;
-    return !changed.some((c) => idx.color.has(c));
+    return !changed.some((c) => idx.color.has(c) || (idx.named && !idx.named.has(c)));
   }
 
   // ---- 4.104: which elements can have a ::before/::after box at all ----
@@ -3399,6 +3419,35 @@
     return out;
   }
 
+  // 4.206 (zoo.ch): a table-booking widget brings one style file whose server refuses to show it, and every class
+  // change of the page's animations re-read whole cards (15000 style writes in a 10 s scroll). A file or two of a
+  // host that serves nothing else here can't be about the page's own classes: the index is made without them, and
+  // a class counts as harmless only when the page's own sheets name it (`named`).
+  const MAX_STRANGERS = 2;
+  const NAMED_PARTS = new WeakMap();
+  const siteOf = (host) => String(host || '').split('.').slice(-2).join('.');
+  /** The sheets without the unreadable ones of a host of their own; null when there are none, or others can't be read either. */
+  function withoutStrangers(sheets, host) {
+    const blind = sheets.filter(isBlind);
+    if (!blind.length || blind.length > MAX_STRANGERS) return null;
+    const rest = sheets.filter((s) => !blind.includes(s));
+    const siteOfSheet = (s) => { try { return siteOf(new URL(s.href).hostname); } catch (e) { return ''; } };
+    const home = new Set([siteOf(host), ...rest.map(siteOfSheet)]);
+    return blind.some((s) => !siteOfSheet(s) || home.has(siteOfSheet(s))) ? null : rest;
+  }
+  /** All class names in the selectors of readable sheets, or null. */
+  function namedClasses(sheets) {
+    const out = new Set();
+    const walk = (list) => {
+      for (const r of Array.from(list)) {
+        if (r.selectorText) for (const m of r.selectorText.matchAll(CLASS_SEL)) out.add(unescapeIdent(m[1]));
+        if (r.cssRules) walk(r.cssRules);
+      }
+    };
+    try { for (const s of sheets) walk(s.cssRules); } catch (e) { return null; }
+    return out;
+  }
+
   // The page's index, rebuilt when its sheets change (count or top-level rules: CSS-in-JS inserts
   // rules without a DOM change); at most every CLASS_INDEX_MIN_MS, null meanwhile (re-read as before).
   /** Selectors of the rules that use var(name) for more than movement; null when that can't be told. */
@@ -3494,14 +3543,19 @@
 
   // `fresh`: also when it was built a moment ago and a sheet came since (not knowing would cost a whole-page re-read).
   function classIndexFor(a, fresh) {
-    const sheets = sheetsOf(a.doc);
+    const all = sheetsOf(a.doc);
+    const job = getState(a.doc).sheetCopy;
+    const own = job && job.off ? withoutStrangers(all, a.win.location.hostname) : null;
+    const sheets = own || all;
     let sig;
     try { sig = sheetSig(sheets); } catch (e) { return null; }
     const c = a.classIdx;
     if (c && c.sig === sig) return c.idx;
     const now = Date.now();
     if (c && !fresh && now - c.t < CLASS_INDEX_MIN_MS) return null;
-    a.classIdx = { sig, t: now, idx: perSheetIndex(CLASS_PARTS, sheets, colorClassIndex, mergeClassIndex) };
+    const idx = perSheetIndex(CLASS_PARTS, sheets, colorClassIndex, mergeClassIndex);
+    const named = own && idx && perSheetIndex(NAMED_PARTS, sheets, namedClasses, (parts) => new Set(parts.flatMap((p) => Array.from(p))));
+    a.classIdx = { sig, t: now, idx: !own ? idx : named ? { ...idx, named } : null };
     return a.classIdx.idx;
   }
 
@@ -8106,7 +8160,7 @@
 
   const api = {
     addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 

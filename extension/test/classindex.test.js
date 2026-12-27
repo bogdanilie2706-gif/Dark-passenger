@@ -262,3 +262,36 @@ test('selector indexes read escaped names whole: Tailwind bracket values and var
   const boxes = A.pseudoBoxIndex(sheet('.md\\:before\\:block::before', 'content', '""'));
   assert.deepStrictEqual(boxes.keys.get('c:md:before:block'), ['.md\\:before\\:block']);
 });
+
+test('withoutStrangers: one refused file of a host of its own is left out, a file of the site itself is not (4.206, zoo.ch)', () => {
+  const sheet = (href) => ({ href, cssRules: [] });
+  const blind = (href) => Object.defineProperty({ href }, 'cssRules', { get() { throw new Error('SecurityError'); } });
+  const own = [sheet(null), sheet('https://cdn.shop.net/a.css')];
+  const widget = blind('https://tools.widget.me/w.css');
+  assert.deepStrictEqual(A.withoutStrangers([...own, widget], 'www.zoo.ch'), own);
+  assert.strictEqual(A.withoutStrangers(own, 'www.zoo.ch'), null);
+  assert.strictEqual(A.withoutStrangers([...own, blind('https://img.zoo.ch/t.css')], 'www.zoo.ch'), null);
+  assert.strictEqual(A.withoutStrangers([...own, blind('https://b.shop.net/t.css')], 'www.zoo.ch'), null);
+  assert.strictEqual(A.withoutStrangers([...own, widget, widget, widget], 'www.zoo.ch'), null);
+});
+
+test('classChangeInert: with a file left out, only classes the page itself names are harmless (4.206)', () => {
+  const sheets = [{ cssRules: [rule('.dark a', 'color'), rule('.moving', 'opacity')] }];
+  const idx = { ...A.colorClassIndex(sheets), named: A.namedClasses(sheets) };
+  assert.strictEqual(A.classChangeInert(rec('a', 'a moving'), () => idx), true);
+  assert.strictEqual(A.classChangeInert(rec('a', 'a dark'), () => idx), false);
+  assert.strictEqual(A.classChangeInert(rec('a', 'a widget-open'), () => idx), false);
+});
+
+test('isMotionFilter: a blur, or none beside an animation, moves; other filters may recolor (4.206, zoo.ch)', () => {
+  const of = (decl) => Object.assign(Object.keys(decl), { getPropertyValue: (n) => decl[n] || '' });
+  const is = (decl) => A.isMotionFilter(of(decl), 'filter');
+  assert.strictEqual(is({ filter: 'blur(4px)' }), true);
+  assert.strictEqual(is({ filter: 'blur(var(--_t-blur,var(--_blur)))' }), true);
+  assert.strictEqual(is({ filter: 'none', 'animation-name': 'fade' }), true);
+  assert.strictEqual(is({ filter: 'none', 'inset-block-start': '0px' }), true);
+  assert.strictEqual(is({ filter: 'none', opacity: '1' }), false);
+  assert.strictEqual(is({ filter: 'blur(2px) grayscale(1)' }), false);
+  assert.strictEqual(is({ filter: 'var(--f)' }), false);
+  assert.strictEqual(is({ filter: 'invert(1)' }), false);
+});
