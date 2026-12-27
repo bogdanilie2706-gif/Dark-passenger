@@ -495,6 +495,94 @@
   }
 
   /**
+   * A whole page flattened into one picture (paper, photos and boxes) with its text drawn on top (7.43):
+   * the page is darkened, only the photos in it stay. Returns [{ box, cut }] of those (`cut`: one row of a
+   * shape without a straight frame, its paper is not a part of it), or null when the picture is not such a page.
+   */
+  const FLATTENED_TEXTS = 40; // text runs
+  const FLATTENED_PAPER = 0.3; // of the page is white
+  const FLATTENED_ON_PAPER = 0.5; // of the runs lie on white
+  const PHOTO_TILES = 5; // a photo is at least this many tiles wide and high
+  const CUT_MIN = 0.15; // of the longer page side: a smaller shape without a straight frame is a logo
+  const PHOTO_BUSY = 0.35; // of its samples differ from their neighbors
+  function pagePhotos(data, w, h, box, runs) {
+    if (runs.length < FLATTENED_TEXTS || (Math.min(w, box[2]) - Math.max(0, box[0])) * (Math.min(h, box[3]) - Math.max(0, box[1])) < FRAME_PAGE * w * h) return null;
+    const T = Math.max(6, Math.round(Math.max(w, h) / 150));
+    const W = Math.ceil(w / T);
+    const H = Math.ceil(h / T);
+    const white = (i) => Math.min(data[i], data[i + 1], data[i + 2]) >= 245;
+    const paper = new Uint8Array(W * H);
+    let papers = 0;
+    // Letters take much of the white of the paper they are written on.
+    const written = new Uint8Array(W * H);
+    for (const r of runs) for (let y = Math.max(0, Math.floor(r[1] / T)); y <= Math.min(H - 1, Math.floor(r[3] / T)); y++) for (let x = Math.max(0, Math.floor(r[0] / T)); x <= Math.min(W - 1, Math.floor(r[2] / T)); x++) written[y * W + x] = 1;
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        let n = 0;
+        let c = 0;
+        for (let y = ty * T; y < Math.min(h, (ty + 1) * T); y += 2) for (let x = tx * T; x < Math.min(w, (tx + 1) * T); x += 2) { n++; if (white((y * w + x) * 4)) c++; }
+        if (c >= (written[ty * W + tx] ? 0.1 : 0.4) * n) { paper[ty * W + tx] = 1; papers++; }
+      }
+    }
+    if (papers < FLATTENED_PAPER * W * H) return null;
+    const on = runs.filter((r) => {
+      const x = Math.min(W - 1, Math.max(0, Math.floor((r[0] + r[2]) / 2 / T)));
+      const y = Math.min(H - 1, Math.max(0, Math.floor((r[1] + r[3]) / 2 / T)));
+      return paper[y * W + x];
+    });
+    if (on.length < FLATTENED_ON_PAPER * runs.length) return null;
+    const out = [];
+    const seen = paper.slice();
+    const near = (i, j) => Math.abs(data[i] - data[j]) + Math.abs(data[i + 1] - data[j + 1]) + Math.abs(data[i + 2] - data[j + 2]) <= 6;
+    for (let s = 0; s < seen.length; s++) {
+      if (seen[s]) continue;
+      const list = [s];
+      seen[s] = 1;
+      let x0 = W, y0 = H, x1 = 0, y1 = 0;
+      for (let k = 0; k < list.length; k++) {
+        const x = list[k] % W;
+        const y = (list[k] - x) / W;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        for (const [q, ok] of [[list[k] - 1, x > 0], [list[k] + 1, x + 1 < W], [list[k] - W, y > 0], [list[k] + W, y + 1 < H]]) if (ok && !seen[q]) { seen[q] = 1; list.push(q); }
+      }
+      if (x1 - x0 + 1 < PHOTO_TILES || y1 - y0 + 1 < PHOTO_TILES) continue;
+      let n = 0;
+      let busy = 0;
+      for (const t of list) {
+        const X = (t % W) * T;
+        const Y = Math.floor(t / W) * T;
+        for (const [dx, dy] of [[1, 1], [T >> 1, T >> 1], [T - 2, 1], [1, T - 2]]) {
+          const x = X + dx;
+          const y = Y + dy;
+          if (x + 1 >= w || y + 1 >= h) continue;
+          const i = (y * w + x) * 4;
+          n++;
+          if (!near(i, i + 4) || !near(i, i + w * 4)) busy++;
+        }
+      }
+      if (busy < PHOTO_BUSY * n) continue; // a flat colored box: mapped like the rest of the page
+      if (list.length < 0.85 * (x1 - x0 + 1) * (y1 - y0 + 1)) {
+        // No straight frame: a small one is a logo, mapped with the page; of a big one its outline, row by row.
+        if (Math.max(x1 - x0 + 1, y1 - y0 + 1) * T < CUT_MIN * Math.max(w, h)) continue;
+        const rows = new Map();
+        for (const t of list) { const y = Math.floor(t / W); const x = t % W; const r = rows.get(y) || [x, x]; rows.set(y, [Math.min(r[0], x), Math.max(r[1], x)]); }
+        for (const [y, [a, b]] of rows) out.push({ box: [Math.max(0, (a - 1) * T), y * T, Math.min(w, (b + 2) * T), Math.min(h, (y + 1) * T)], cut: true });
+        continue;
+      }
+      // Its exact edges: the tiles beside it can hold a part of it.
+      const b = [Math.max(0, (x0 - 1) * T), Math.max(0, (y0 - 1) * T), Math.min(w, (x1 + 2) * T), Math.min(h, (y1 + 2) * T)];
+      const col = (x) => { let c = 0; let m = 0; for (let y = b[1]; y < b[3]; y += 2) { m++; if (!white((y * w + x) * 4)) c++; } return c > 0.25 * m; };
+      const row = (y) => { let c = 0; let m = 0; for (let x = b[0]; x < b[2]; x += 2) { m++; if (!white((y * w + x) * 4)) c++; } return c > 0.25 * m; };
+      while (b[0] < b[2] - 1 && !col(b[0])) b[0]++;
+      while (b[2] > b[0] + 1 && !col(b[2] - 1)) b[2]--;
+      while (b[1] < b[3] - 1 && !row(b[1])) b[1]++;
+      while (b[3] > b[1] + 1 && !row(b[3] - 1)) b[3]--;
+      out.push({ box: b, cut: false });
+    }
+    return out;
+  }
+
+  /**
    * A faded photo that the page's text is written on (a newsletter's sky and beach, 7.36) is paper: it is
    * darkened with the page, else its text boxes stay light beside dark ones. `over`: pictures on top of it.
    */
@@ -605,6 +693,9 @@
   const HOLE_SHARE = 0.8; // of a white drawing beside small colored areas: the hole of a bold letter
   const HOLE_REACH = 6; // times thin: how far outside a letter its hole's color is looked for
   const LETTER_PX = 12; // white pixels that make a label
+  const GRAY_FILL_L = [0.35, 0.88]; // a big gray fill in this range can carry white letters like a colored one (7.42)
+  const GRAY_FILL_RGB = [60, 216]; // about the same range, as RGB
+  const GAP_SOLID = 0.85; // of its box: a white spot this full between two fills is the gap between them, not a letter
   const OUTLINE = 0.55; // of `thin`: how far the paper can be from the dark side of a shape's outline
   const FILL_NOISE = 48; // RGB steps: a speck this close to the fill around it is noise
   const NEAR = 3; // px: how far an edge pixel looks for the fills beside it
@@ -612,10 +703,21 @@
   function coloredBox(data, w, h, tint, room) {
     let n = 0;
     let x0 = w, y0 = h, x1 = 0, y1 = 0;
+    // Flat gray fills (the gray bar of a chart) belong to it too, but alone they don't count (7.42).
+    let grays = 0;
+    let gx0 = w, gy0 = h, gx1 = 0, gy1 = 0;
+    const up = 4 * w * 4;
     for (let y = 1; y < h; y += 2) {
       for (let x = 1; x < w; x += 2) {
         const i = (y * w + x) * 4;
         const hi = Math.max(data[i], data[i + 1], data[i + 2]);
+        if (hi >= GRAY_FILL_RGB[0] && hi <= GRAY_FILL_RGB[1] && x > 4 && y > 4 && data[i] === data[i - 16] && data[i] === data[i - up] && data[i + 1] === data[i - 15] && data[i + 2] === data[i - up + 2]) {
+          grays++;
+          if (x < gx0) gx0 = x;
+          if (x > gx1) gx1 = x;
+          if (y < gy0) gy0 = y;
+          if (y > gy1) gy1 = y;
+        }
         if (hi < 100 || hi - Math.min(data[i], data[i + 1], data[i + 2]) < 20) continue;
         if (n >= 50 && x >= x0 && x <= x1 && y <= y1) continue;
         const o = rgbToOklab(data[i], data[i + 1], data[i + 2]);
@@ -627,6 +729,7 @@
         if (y > y1) y1 = y;
       }
     }
+    if (n >= 50 && grays >= 50) { x0 = Math.min(x0, gx0); y0 = Math.min(y0, gy0); x1 = Math.max(x1, gx1); y1 = Math.max(y1, gy1); }
     return n < 50 ? null : [Math.max(0, x0 - room), Math.max(0, y0 - room), Math.min(w, x1 + room), Math.min(h, y1 + room)];
   }
 
@@ -713,7 +816,8 @@
         mean[0] += data[q]; mean[1] += data[q + 1]; mean[2] += data[q + 2];
       }
       means.push(mean.map((v) => Math.round(v / sample)));
-      const to = spot ? 3 : vivid >= 0.5 * sample ? 2 : 1;
+      const L = rgbToOklab(means[areas][0], means[areas][1], means[areas][2])[0];
+      const to = spot ? 3 : vivid >= 0.5 * sample || (deep > 2 * thin && L >= GRAY_FILL_L[0] && L <= GRAY_FILL_L[1]) ? 2 : 1;
       for (let k = 0; k < n; k++) {
         kind[stack[k]] = to;
         area[stack[k]] = areas;
@@ -839,7 +943,15 @@
       // All of a letter's hole is next to that letter; a white stroke only passes small flat spots.
       let inLetter = 0;
       for (let k = 0; k < n; k++) { const q = near[stack[k]]; if (q >= 0 && (slim[area[q]] || tiny[area[q]])) inLetter++; }
-      if (paper || inLetter > HOLE_SHARE * n || x1 - x0 > label || y1 - y0 > label) for (let k = 0; k < n; k++) white[stack[k]] = 2;
+      // The gap between two bars, closed by grid lines, shows the paper (7.42).
+      let gap = false;
+      if (n >= GAP_SOLID * (x1 - x0 + 1) * (y1 - y0 + 1)) {
+        const beside = new Map();
+        for (let k = 0; k < n; k++) { const q = near[stack[k]]; if (q >= 0) beside.set(area[q], (beside.get(area[q]) || 0) + 1); }
+        const two = [...beside].filter((e) => e[1] >= 0.25 * n);
+        gap = two.length === 2 && diff(first[two[0][0]], first[two[1][0]]) > FLAT_STEP;
+      }
+      if (paper || gap || inLetter > HOLE_SHARE * n || x1 - x0 > label || y1 - y0 > label) for (let k = 0; k < n; k++) white[stack[k]] = 2;
     }
     // 6. a fill that carries white letters keeps its designed color: raised, it would drown them.
     const letters = new Int32Array(areas + 1);
@@ -856,6 +968,44 @@
     const kept = new Uint8Array(size);
     for (let p = 0; p < size; p++) if (kind[p] === 2 && keepArea[area[p]]) kept[p] = 1;
     return { kind, near, dist, white, kept, area, means, skipped, line: new Uint8Array(size), outline: Math.max(4.4, OUTLINE * thin), reach: 2 * (thin + NEAR) };
+  }
+
+  const INK_FILL_L = 0.35; // a neutral area darker than this is ink
+  const INK_REACH = 30; // px: how far outside the ink the next flat area is looked for
+  const ON_FILL = 0.6; // of its border: lies on fills that stay bright
+  /** Thick black shapes on a fill that stays bright (bold words, a drawing on a yellow slide) stay as
+   *  designed, like the thin strokes beside them (7.42). */
+  function keepInkOnFills(map, src, w, h, mapped) {
+    const { kind, area, means, kept } = map;
+    const ink = means.map((m) => !!m && rgbToOklab(m[0], m[1], m[2])[0] < INK_FILL_L);
+    if (!ink.some(Boolean)) return;
+    const group = means.map((m, a) => a); // ink areas joined by thin strokes are one shape
+    const root = (a) => { while (group[a] !== a) a = group[a] = group[group[a]]; return a; };
+    const bright = new Map(); // per fill: does it stay bright?
+    const on = new Int32Array(means.length);
+    const all = new Int32Array(means.length);
+    for (let y = 0, p = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, p++) {
+        const a = area[p];
+        if (kind[p] !== 1 || !ink[a]) continue;
+        for (const [d, room] of [[-1, x], [1, w - 1 - x], [-w, y], [w, h - 1 - y]]) {
+          if (!room || kind[p + d]) continue; // inside the shape
+          for (let k = 2, q = p + 2 * d; k <= Math.min(room, INK_REACH); k++, q += d) {
+            const b = area[q];
+            if (!b || !kind[q]) continue;
+            if (b === a) break;
+            if (ink[b]) { group[root(b)] = root(a); break; }
+            if (!bright.has(b)) bright.set(b, kind[q] === 2 && !isDarkNow(mapped(means[b][0], means[b][1], means[b][2])));
+            all[a]++;
+            if (bright.get(b)) on[a]++;
+            break;
+          }
+        }
+      }
+    }
+    for (let a = 1; a < means.length; a++) { const r = root(a); if (r !== a) { on[r] += on[a]; all[r] += all[a]; } }
+    const stays = means.map((m, a) => ink[a] && on[root(a)] > ON_FILL * all[root(a)]);
+    for (let p = 0; p < kept.length; p++) if (kind[p] === 1 && stays[area[p]]) kept[p] = 1;
   }
 
   /** Is the page's most common color a pale tint (a light blue slide)? Then tints are neutrals (7.20). */
@@ -880,8 +1030,7 @@
     return most >= 0.3 * n && o[0] > 0.85 && C >= 0.006 && C < FULL_CHROMA;
   }
 
-  function darkenPixels(data, w, h, skip = [], paper) {
-    const tinted = !!paper || tintedPage(data, w, h);
+  function darkenPixels(data, w, h, skip = [], paper, tinted = !!paper || tintedPage(data, w, h)) {
     const boxes = skip.map((r) => [Math.max(0, Math.floor(r[0])), Math.max(0, Math.floor(r[1])), Math.min(w, Math.ceil(r[2])), Math.min(h, Math.ceil(r[3]))])
       .filter((r) => r[2] > r[0] && r[3] > r[1]);
     const cache = new Map();
@@ -908,6 +1057,7 @@
       for (let y = 0; y < ph; y++) src.set(data.subarray(((y + part[1]) * w + part[0]) * 4, ((y + part[1]) * w + part[2]) * 4), y * pw * 4);
       const inner = boxes.map((b) => [Math.max(0, b[0] - part[0]), Math.max(0, b[1] - part[1]), Math.min(pw, b[2] - part[0]), Math.min(ph, b[3] - part[1])]).filter((b) => b[2] > b[0] && b[3] > b[1]);
       map = fillMap(src, pw, ph, inner, tint, side);
+      keepInkOnFills(map, src, pw, ph, mapped);
       lightLines(map, src, pw, ph, mapped);
     }
     const page = mapped(255, 255, 255);
@@ -975,6 +1125,8 @@
   // A pixel beside or between fills, at least one of them colored: see fillMap. Its new color, or null = map it plainly.
   function mixPixel(map, src, w, h, x, y, mapped, page, light) {
     const m = readMix(map, src, w, h, x, y, mapped);
+    // Slivers of the fill inside a kept black shape: designed, like the shape.
+    if (m === 0) return map.kept[map.near[y * w + x]] ? Array.from(src.subarray((y * w + x) * 4, (y * w + x) * 4 + 3)) : null;
     if (!m) return null;
     const { P, base, base2, ink, dark } = m;
     if (isOtherColor(P, base, ink, dark)) return mapped(P[0], P[1], P[2]);
@@ -1083,7 +1235,7 @@
     look(0, NEAR);
     // On the fill's side of a slanted outline the paper is a little further away (7.32).
     if (b < 0 && src[p * 4] + src[p * 4 + 1] + src[p * 4 + 2] < 0.85 * (src[ai] + src[ai + 1] + src[ai + 2])) look(NEAR + 1, 2 * NEAR);
-    if (kind[a] !== 2 && (b < 0 || kind[b] !== 2)) return null;
+    if (kind[a] !== 2 && (b < 0 || kind[b] !== 2)) return b < 0 ? 0 : null;
     // The color of a fill is that of its whole area: single pixels of compressed pictures are noisy.
     const colorOf = (q) => {
       const c = [src[q * 4], src[q * 4 + 1], src[q * 4 + 2]];
@@ -1257,6 +1409,46 @@
   }
 
   /**
+   * The page behind the see-through pictures of blendLayer, darkened like any page: words on a yellow
+   * slide next to a cut-out drawing must know the fill they lie on (7.42). null: no colored fills there,
+   * the plain mapping is enough.
+   */
+  const BEHIND_ROOM = 24; // px around a picture: the fills beside its edge count
+  function pageBehind(before, w, h, layer, at, keep, paper, only) {
+    const [ax, ay, W, H] = at;
+    const tinted = !!paper || tintedPage(before, w, h);
+    const out = new Uint8ClampedArray(W * H * 4);
+    const last = [255, 255, 255];
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const j = (y * W + x) * 4;
+        const a = layer[j + 3] / 255;
+        const i = ((y + ay) * w + x + ax) * 4;
+        // Where the picture covers most of the page, the color beside it goes on under it.
+        if (a < 0.5) for (let k = 0; k < 3; k++) last[k] = Math.min(255, Math.max(0, Math.round((before[i + k] - a * layer[j + k]) / (1 - a))));
+        out[j] = last[0]; out[j + 1] = last[1]; out[j + 2] = last[2]; out[j + 3] = 255;
+      }
+    }
+    if (!coloredBox(out, W, H, tinted ? TINT_CHROMA : 0, 0)) return null;
+    // Only where the pictures are: their common box can be the whole page.
+    const drawn = out.slice();
+    for (const b of only || [[ax, ay, ax + W, ay + H]]) {
+      const x0 = Math.max(0, Math.floor(b[0]) - ax - BEHIND_ROOM); const y0 = Math.max(0, Math.floor(b[1]) - ay - BEHIND_ROOM);
+      const x1 = Math.min(W, Math.ceil(b[2]) - ax + BEHIND_ROOM); const y1 = Math.min(H, Math.ceil(b[3]) - ay + BEHIND_ROOM);
+      const pw = x1 - x0; const ph = y1 - y0;
+      if (pw <= 0 || ph <= 0) continue;
+      const part = new Uint8ClampedArray(pw * ph * 4);
+      for (let y = 0; y < ph; y++) part.set(drawn.subarray(((y + y0) * W + x0) * 4, ((y + y0) * W + x1) * 4), y * pw * 4);
+      darkenPixels(part, pw, ph, keep.map((k) => [k[0] - ax - x0, k[1] - ay - y0, k[2] - ax - x0, k[3] - ay - y0]), paper, tinted);
+      const inX = Math.max(0, Math.floor(b[0]) - ax) - x0; const outX = Math.min(W, Math.ceil(b[2]) - ax) - x0;
+      for (let y = Math.max(0, Math.floor(b[1]) - ay) - y0; y < Math.min(H, Math.ceil(b[3]) - ay) - y0; y++) {
+        if (outX > inX) out.set(part.subarray((y * pw + inX) * 4, (y * pw + outX) * 4), ((y + y0) * W + x0 + inX) * 4);
+      }
+    }
+    return out;
+  }
+
+  /**
    * See-through pictures on the darkened page: what shows through them is the dark page, not the
    * white it was drawn on. `layer`: the pictures alone (RGBA, straight alpha) for the part `at` =
    * [x, y, width, height] of the page; `before`/`data`: the page before and after darkening.
@@ -1272,6 +1464,7 @@
       return out;
     };
     const byte = (v) => Math.min(255, Math.max(0, Math.round(v)));
+    const behind = shadow ? null : pageBehind(before, w, h, layer, at, keep, paper, only);
     for (let ly = 0; ly < at[3]; ly++) {
       const y = at[1] + ly;
       if (y < 0 || y >= h) continue;
@@ -1290,7 +1483,7 @@
         const back = [0, 1, 2].map((k) => (before[i + k] - a * layer[j + k]) / (1 - a));
         const slack = 6 / (1 - a);
         if (back.every((v) => v >= -slack && v <= 255 + slack)) {
-          const under = mapped(byte(back[0]), byte(back[1]), byte(back[2]));
+          const under = behind ? behind.subarray(j, j + 3) : mapped(byte(back[0]), byte(back[1]), byte(back[2]));
           for (let k = 0; k < 3; k++) data[i + k] = byte(a * layer[j + k] + (1 - a) * under[k]);
         } else if (!shadow && a < 0.1) {
           const out = mapped(before[i], before[i + 1], before[i + 2]);
@@ -1349,6 +1542,7 @@
    * stay as a white hairline on the dark page (7.33): there the paper's share turns dark. Only where
    * white paper lies right outside, and only a line that is mixed with it along most of its length.
    */
+  const CLIP_LINES = 4;
   function trimEdges(before, data, w, h, box, paper) {
     const x0 = Math.max(0, Math.floor(box[0]));
     const y0 = Math.max(0, Math.floor(box[1]));
@@ -1362,8 +1556,17 @@
       [y0 * w + x0, 1, x1 - x0 + 1, w, y0 > 0], [y1 * w + x0, 1, x1 - x0 + 1, -w, y1 < h - 1],
       [y0 * w + x0, w, y1 - y0 + 1, 1, x0 > 0], [y0 * w + x1, w, y1 - y0 + 1, -1, x1 < w - 1],
     ];
-    for (const [start, along, n, inner, room] of sides) {
+    for (const [first, along, n, inner, room] of sides) {
       if (!room) continue;
+      // A picture cut off by its frame ends before its box does: the lines left over are paper (7.43).
+      let start = first;
+      let empty = 0;
+      const blank = (s) => { let c = 0; for (let k = 0; k < n; k++) if (white((s + k * along) * 4)) c++; return c >= 0.98 * n; };
+      while (empty <= CLIP_LINES && blank(first + empty * inner)) empty++;
+      if (empty && empty <= CLIP_LINES) {
+        for (let d = 0; d < empty; d++) for (let k = 0; k < n; k++) { const i = (first + d * inner + k * along) * 4; for (let q = 0; q < 3; q++) data[i + q] = page[q]; }
+        start = first + empty * inner;
+      }
       const share = new Float32Array(n * 2); // of paper in the two outer lines
       let seen = 0;
       const mixed = [0, 0];
@@ -1859,7 +2062,7 @@
     return kept;
   }
 
-  const api = { keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, shadingRects, fillRects, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
+  const api = { keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DPPdfDark = api;
 })(typeof self !== 'undefined' ? self : this);

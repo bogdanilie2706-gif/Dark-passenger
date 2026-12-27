@@ -362,3 +362,50 @@ test('dark letters on a pale box that is dark now turn light (7.41, wmza-framewo
   const at = (x, y) => [...data.slice((y * w + x) * 4, (y * w + x) * 4 + 3)];
   assert.ok(at(100, 48)[0] > at(60, 48)[0] + 60, `${at(100, 48)} on ${at(60, 48)}`);
 });
+
+test('white labels on a gray bar stay white, the gap between two bars goes dark (7.42, ch-report)', () => {
+  const w = 400; const h = 300; const data = new Uint8ClampedArray(w * h * 4).fill(255);
+  const box = (x0, y0, x1, y1, c) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * w + x) * 4; data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; } };
+  box(20, 60, 100, 250, [183, 183, 183]);
+  for (let k = 0; k < 4; k++) box(35 + 14 * k, 80, 37 + 14 * k, 96, [255, 255, 255]);
+  box(200, 60, 290, 250, [165, 205, 185]);
+  box(298, 60, 390, 250, [242, 223, 155]);
+  box(200, 120, 390, 121, [200, 200, 200]); box(290, 180, 298, 181, [200, 200, 200]);
+  D.darkenPixels(data, w, h);
+  const at = (x, y) => data[(y * w + x) * 4];
+  assert.ok(at(36, 88) > 220, `label ${at(36, 88)}`);
+  assert.ok(at(60, 200) < 90, `bar ${at(60, 200)}`);
+  assert.ok(at(294, 150) < 60, `gap ${at(294, 150)}`);
+});
+
+test('thick black shapes on a bright fill stay black; the page behind a cut-out too (7.42, bob-deck)', () => {
+  const w = 300; const h = 200; const y0 = [240, 190, 0];
+  const page = () => { const d = new Uint8ClampedArray(w * h * 4).fill(255); for (let i = 0; i < d.length; i += 4) { const x = (i / 4) % w; const y = Math.floor(i / 4 / w); const c = x > 40 && x < 90 && y > 40 && y < 90 ? [5, 5, 5] : y0; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; } return d; };
+  const data = page();
+  D.darkenPixels(data, w, h);
+  assert.ok(data[(65 * w + 65) * 4] < 40);
+  const before = page(); const out = page();
+  D.blendLayer(before, out, w, h, new Uint8ClampedArray(w * h * 4), [0, 0, w, h]);
+  assert.ok(out[(65 * w + 65) * 4] < 40);
+  assert.ok(out[(150 * w + 200) * 4] > 180);
+});
+
+test('pagePhotos: a page flattened into one picture keeps only its photos (7.43, trail map)', () => {
+  const w = 600; const h = 800; const data = new Uint8ClampedArray(w * h * 4).fill(255);
+  for (let y = 100; y < 300; y++) for (let x = 60; x < 260; x++) { const i = (y * w + x) * 4; data[i] = (x * 37 + y * 11) % 200; data[i + 1] = (x * 13 + y * 29) % 200; data[i + 2] = 60; }
+  const runs = [];
+  for (let k = 0; k < 50; k++) { const y = 330 + k * 9; runs.push([300, y, 560, y + 8]); for (let x = 300; x < 560; x++) for (let q = 1; q < 7; q++) if (x % 5 < 3) { const i = ((y + q) * w + x) * 4; data[i] = data[i + 1] = data[i + 2] = 20; } }
+  const got = D.pagePhotos(data, w, h, [0, 0, w, h], runs);
+  assert.deepStrictEqual(got, [{ box: [60, 100, 260, 300], cut: false }]);
+  assert.strictEqual(D.pagePhotos(data, w, h, [0, 0, w, h], runs.slice(0, 10)), null);
+  assert.strictEqual(D.pagePhotos(data, w, h, [0, 0, w / 2, h], runs), null);
+});
+
+test('trimEdges: the white lines a clipped picture leaves in its box go dark (7.43, river guide)', () => {
+  const w = 100; const h = 60; const before = new Uint8ClampedArray(w * h * 4).fill(255);
+  for (let y = 10; y < 50; y++) for (let x = 10; x < 80; x++) { const i = (y * w + x) * 4; before[i] = 40; before[i + 1] = 80; before[i + 2] = 160; }
+  const data = before.slice();
+  D.trimEdges(before, data, w, h, [10, 10, 83, 50]);
+  assert.ok(data[(30 * w + 81) * 4] < 60);
+  assert.strictEqual(data[(30 * w + 79) * 4 + 2], 160);
+});
