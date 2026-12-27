@@ -101,7 +101,9 @@ const SETTLE = () => {
     try { if (a.effect && a.effect.getComputedTiming().endTime === Infinity) { a.pause(); a.currentTime = 0; } else a.finish(); } catch {}
   }
   const root = document.documentElement;
-  if (!root.getAttribute('data-dp-applied') || document.getElementById('dark-passenger-hold')) return null;
+  // Nothing of ours in the page: a site that is dark by itself (rijksmuseum.nl), there is no theme to wait for.
+  const skipped = !document.querySelector('style[id^="dark-passenger"]');
+  if ((!root.getAttribute('data-dp-applied') && !skipped) || document.getElementById('dark-passenger-hold')) return null;
   let sig = `${root.scrollHeight}|`;
   for (const e of document.querySelectorAll('body, body *')) { const c = getComputedStyle(e); sig += c.color + c.backgroundColor + c.opacity; }
   let h = 0;
