@@ -203,3 +203,26 @@ test('veilAt: round and stacked veils are measured under the text (4.201, salrom
   assert.ok(Math.abs(veilAt(straight, b, at(400, 500)).a - 0.5) < 0.01);
   assert.strictEqual(veilAt('url("a.png")', b, at(1, 1)), null);
 });
+
+test('darkWatermark: a pale drawing gets faint dark shades; one with ink or color of its own is not a watermark (lichess.org)', () => {
+  const { darkWatermark } = require('../lib/apply.js');
+  const url = (svg) => `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+  const out = decodeURIComponent(darkWatermark(url("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 50'><path fill='#dadada' stroke='#dadada' d='M0 0h9v9z'/></svg>")));
+  assert.ok(!/#dadada/.test(out) && (out.match(/rgb\((\d+), \1, \1\)/g) || []).length === 2, out);
+  assert.strictEqual(darkWatermark(url("<svg xmlns='http://www.w3.org/2000/svg'><path fill='#dadada' d='M0 0'/><path fill='#123456' d='M0 0'/></svg>")), null);
+  assert.strictEqual(darkWatermark(url("<svg xmlns='http://www.w3.org/2000/svg'><path d='M0 0'/></svg>")), null);
+  assert.strictEqual(darkWatermark('url("https://x.org/a.svg")'), null);
+});
+
+test('coloredStrip: the mean color of a green header strip; null for a pale, a gray or a partly light one (infoarena.ro)', () => {
+  const { coloredStrip } = require('../lib/apply.js');
+  const px = (...cs) => new Uint8ClampedArray(cs.flatMap((c) => [...c, 255]));
+  const base = { r: 20, g: 20, b: 20 };
+  const tail = px(...Array(9).fill([100, 160, 10]), [255, 255, 255]);
+  assert.strictEqual(coloredStrip(tail, base), 'rgb(100, 160, 10)');
+  assert.deepStrictEqual([...tail.slice(-4)], [20, 20, 20, 255]);
+  assert.strictEqual(coloredStrip(px([110, 170, 10], [90, 150, 10])), 'rgb(100, 160, 10)');
+  assert.strictEqual(coloredStrip(px([240, 245, 240], [230, 240, 230])), null);
+  assert.strictEqual(coloredStrip(px([90, 90, 90], [70, 70, 70])), null);
+  assert.strictEqual(coloredStrip(px([110, 170, 10], [250, 255, 240]), base), null);
+});

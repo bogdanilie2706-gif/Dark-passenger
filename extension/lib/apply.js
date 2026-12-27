@@ -1708,7 +1708,22 @@
               const inline = !isRoot && /url\(["']?data:image\/svg/i.test(img);
               const box = inline && { w: r.width, h: r.height, logo: isLogoNamed(el) };
               if (remove && inline && inlineIcons(img, cs, box, null, null) === img) remove = false; // an icon beside a wide text
+              // A big pale drawing behind the texts is a watermark (lichess.org's knight): it stays one, in dark shades.
+              const mark = inline && hasText && r.width >= WATERMARK_MIN && r.height >= WATERMARK_MIN ? darkWatermark(img) : null;
+              if (mark) {
+                remove = false;
+                writes.push(['background-image', mark]);
+              }
               const plain = !isRoot && !hasText; // no text on it: only a picture without any drawing in it is of interest
+              if (remove && !inline && !isRoot && isHeaderStrip(cs, r.width, r.height, vw)) {
+                const t = bgTextureDone.get(el);
+                if (t === undefined) queueHeaderStrip(doc, el, img, defaultBg);
+                else if (t && t.bar) {
+                  remove = false;
+                  bgEff = Object.assign(Color.parse(t.bar), { picture: true });
+                  writes.push(['background-image', t.url]);
+                }
+              }
               if (!remove && !inline && (darkRoot || !isRoot)) {
                 let t = bgTextureDone.get(el);
                 if (t && t.strip && t.map !== map) t = undefined; // made with other colors (popup)
@@ -1721,7 +1736,7 @@
                 } else if (t && t.light) {
                   bgEff = Object.assign(Color.parse(t.light), { picture: true });
                 } else if (t === undefined && (plain ? mayBePlainStrip(cs, r.width, r.height) : isRoot || r.width >= TEXTURE_MIN_BOX && r.height >= TEXTURE_MIN_BOX || mayBeStrip(cs.backgroundRepeat, r.width, r.height) ||
-                  (r.width >= TITLE_BAR_MIN_W && r.height >= TITLE_BAR_MIN_H && (hasOwnText(el) || r.height <= TITLE_BAR_MAX_H && !!el.textContent.trim())))) {
+                  (r.width >= TITLE_BAR_MIN_W && r.height >= TITLE_BAR_MIN_H && (hasOwnText(el) || (r.height <= TITLE_BAR_MAX_H || mayBePanel(cs)) && !!el.textContent.trim())))) {
                   queueBgTexture(doc, el, cs, (css, c) => mapCached('bg', css, c, null).css, plain);
                 }
               }
@@ -1733,7 +1748,7 @@
                   bgWritten = true;
                   bgEff = defaultBg;
                 }
-              } else if (inline && bgEff && Color.rgbToOklch(bgEff).l < 0.5 && !followsCheckbox(el)) {
+              } else if (inline && !mark && bgEff && Color.rgbToOklch(bgEff).l < 0.5 && !followsCheckbox(el)) {
                 const light = inlineIcons(img, cs, box, bgEff, (css, c) => mapCached('text', css, c, bgEff).css);
                 if (light) writes.push(['background-image', light]);
               } else if (hasText && r.width >= PICTURE_GROUND_W && r.height >= PICTURE_GROUND_H && bgEff && Color.luminance(bgEff) < DARK_GROUND_LUM) {
@@ -6616,6 +6631,28 @@
   function groundSvgUrl(text, mapBg, mid) {
     return Color.cssUrl('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(darkenSvgGround(text, mapBg, mid)));
   }
+  const WATERMARK_MIN = 160; // px, both sides of the box
+  const WATERMARK_L = 0.3; // OKLab L on our page: as faint as it was
+  /** Pure: a drawing written in the value of background-image, when it has only pale colors: the value with dark shades instead, else null. Unit-tested. */
+  function darkWatermark(value) {
+    const m = /^url\((?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\)$/.exec(String(value));
+    const text = m && inlineSvgText((m[1] === undefined ? m[2] : m[1]).replace(/\\(.)/g, '$1'));
+    if (!text || /<(image|style|text)\b/i.test(text)) return null;
+    const shapes = (text.match(/<(path|rect|circle|ellipse|polygon)\b[^>]*>/gi) || []);
+    if (!shapes.length || !shapes.every((s) => /\sfill=/.test(s))) return null; // no fill named: black
+    let pale = 0;
+    let other = false;
+    const out = text.replace(/(\s(?:fill|stroke|stop-color)=)(["'])([^"']*)\2/gi, (all, head, q, css) => {
+      if (css === 'none') return all;
+      const c = Color.parse(/^white$/i.test(css) ? '#ffffff' : css);
+      const o = c && Color.rgbToOklch(c);
+      if (!o || o.l < GROUND_FILL_L || o.c > MID_GROUND_MAX_C) { other = true; return all; }
+      pale++;
+      const d = Color.oklchToRgb({ l: WATERMARK_L, c: o.c, h: o.h });
+      return head + q + Color.toCss({ r: Math.round(d.r), g: Math.round(d.g), b: Math.round(d.b), a: c.a }) + q;
+    });
+    return pale && !other ? Color.cssUrl('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out)) : null;
+  }
   /** The source of a same-origin SVG picture, or null (another type, too long, photos inside). */
   function svgSource(url) {
     if (typeof fetch !== 'function') return Promise.resolve(null);
@@ -6701,11 +6738,65 @@
       data[i + 2] = Math.round(base.b + up);
     }
   }
+  /** Pure: whether a box's background may be one picture of a panel, drawn at its own size. */
+  const mayBePanel = (cs) => /^(no-repeat|repeat-x)$/.test(cs.backgroundRepeat) && /^auto( auto)?$/.test(cs.backgroundSize) && !isSpritePosition(cs.backgroundPosition);
   /** Pure: whether a box without text may show a strip or such a plate. Unit-tested. */
   function mayBePlainStrip(cs, w, h) {
     if (!/^auto( auto)?$/.test(cs.backgroundSize)) return false;
     if (mayBeStrip(cs.backgroundRepeat, w, h)) return true;
     return isSpritePosition(cs.backgroundPosition) && Math.max(w, h) >= PLATE_MIN_LONG && Math.min(w, h) >= PLATE_MIN_SIDE && w * h <= PLATE_MAX_AREA;
+  }
+  const HEADER_STRIP_MAX_H = 160;
+  const HEADER_STRIP_C = 0.06;
+  const HEADER_STRIP_MAX_L = 0.72;
+  /** Pure: a bar across the page painted with a picture repeated sideways (infoarena.ro's green header). */
+  function isHeaderStrip(cs, w, h, vw) {
+    return cs.backgroundRepeat === 'repeat-x' && vw > 0 && w >= vw * 0.9 && h > 0 && h <= HEADER_STRIP_MAX_H;
+  }
+  const HEADER_STRIP_LIGHT = 0.2; // of the strip: the white page drawn below the bar
+  /** Pure: the mean color of the RGBA pixels of a strip that is colored and hardly light, or null; its light part gets the color `base`. Unit-tested. */
+  function coloredStrip(data, base) {
+    const n = Math.floor(data.length / 4);
+    const sum = [0, 0, 0];
+    const light = [];
+    for (let i = 0; i < n; i++) {
+      if (data[i * 4 + 3] < 250) return null;
+      if (Color.rgbToOklch({ r: data[i * 4], g: data[i * 4 + 1], b: data[i * 4 + 2] }).l > HEADER_STRIP_MAX_L) { light.push(i); continue; }
+      for (let k = 0; k < 3; k++) sum[k] += data[i * 4 + k];
+    }
+    if (light.length > n * HEADER_STRIP_LIGHT) return null;
+    for (const i of light) { data[i * 4] = base.r; data[i * 4 + 1] = base.g; data[i * 4 + 2] = base.b; }
+    const m = n - light.length;
+    const mean = { r: Math.round(sum[0] / m), g: Math.round(sum[1] / m), b: Math.round(sum[2] / m), a: 1 };
+    return n && Color.rgbToOklch(mean).c >= HEADER_STRIP_C ? Color.toCss(mean) : null;
+  }
+  /** Such a bar was made dark like any texture behind text; when it turns out to be a colored one, it comes back. Same host only (Q10). */
+  function queueHeaderStrip(doc, el, img, base) {
+    bgTextureDone.set(el, false);
+    let abs = null;
+    try { abs = new URL(bgLogoUrl({ backgroundImage: img, backgroundRepeat: 'no-repeat' }), doc.baseURI); } catch (e) { return; }
+    if (!/^https?:$/i.test(abs.protocol) || abs.href === doc.baseURI || abs.origin !== new URL(doc.baseURI).origin) return;
+    loadReadable(doc, abs.href).then((src) => {
+      if (!src || !el.isConnected || !doc.documentElement.hasAttribute('data-dp-applied')) return;
+      const c = doc.createElement('canvas');
+      c.width = src.naturalWidth || src.width;
+      c.height = src.naturalHeight || src.height;
+      if (c.width * c.height > PLATE_MAX_AREA) return;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(src, 0, 0);
+      const id = ctx.getImageData(0, 0, c.width, c.height);
+      const bar = coloredStrip(id.data, base);
+      if (!bar) return;
+      ctx.putImageData(id, 0, 0);
+      const url = Color.cssUrl(c.toDataURL('image/png'));
+      bgTextureDone.set(el, { bar, url });
+      withPaused(() => {
+        markOrig(el);
+        el.style.setProperty('background-image', url, 'important');
+        ownBg.add(el);
+      });
+      if (active && active.doc === doc) { active.roots.add(el); scheduleFlush(); }
+    }).catch(() => {});
   }
   /** The dark copy of the part `c` of a sprite sheet, when that part is a plate; else null. */
   function darkPlate(doc, src, c, mapBg) {
@@ -6780,6 +6871,10 @@
           }
           const plate = sprite ? darkPlate(doc, src, whole, mapBg) : null;
           if (plate) return finish({ strip: plate, plate: true, map });
+          // The same as a picture of its own under dark text, placed anywhere in the box (directbooking.ro's phone panel).
+          const own = !plain && darkText && mayBePanel(cs) ? darkPlate(doc, src, { x: 0, y: 0, w: sw, h: sh }, mapBg) : null;
+          if (own) return finish({ strip: own, map });
+          if (small && box.h > TITLE_BAR_MAX_H && !hasOwnText(el)) return finish(false); // looked at for that only
           if (plain) {
             if (!whole) notStrips.add(abs.href);
             return finish(false);
@@ -7565,7 +7660,7 @@
   }
 
   const api = {
-    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
