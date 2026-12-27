@@ -30,7 +30,7 @@ export async function timedCopy(src) {
   await patch('lib/apply.js', [
     [/ {6}const frozen = (?:\[\]|new Map\(\));.*\n/, (m) => `      ${PRE}const __a = performance.now(); let __b, __c, __d, __e;\n${m}`],
     ["      const blanketMedia = blanket ? blanket.media : '';\n", "      __b = performance.now();\n      const blanketMedia = blanket ? blanket.media : '';\n"],
-    ['      const cIdx = colorRuleIndexFor(doc);', '      win.getComputedStyle(html).color; __c = performance.now();\n      const cIdx = colorRuleIndexFor(doc);'],
+    [/ {6}const cIdx = colorRuleIndexFor\(doc.*\n/, (m) => `      win.getComputedStyle(html).color; __c = performance.now();\n${m}`],
     ['      // Pass 2: write.\n', '      __d = performance.now();\n      // Pass 2: write.\n'],
     ['      // Commit the new values (elements and pseudos)', '      __e = performance.now();\n      // Commit the new values (elements and pseudos)'],
     ['      stats.overrides = overrides;\n', `      stats.overrides = overrides;
