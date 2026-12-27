@@ -623,7 +623,9 @@
     if (root.hasAttribute('data-dp-applied')) {
       // Themed frame laid over the whole window (cookie consent): it must not hide the page behind it (4.125).
       // Widgets inside the page (khanacademy.org's donate form) keep the dark surface their texts were themed for.
-      if (window.parent === window.top && (await browser.runtime.sendMessage({ type: 'dp-page-themed', cover }))) DPApply.keepCanvasClear(document);
+      // A card in a bigger frame too: Google's "sign in" on howtogeek.com stood on a dark slab over the article.
+      const card = DPApply.textOnOwnBoxes(document.body, window);
+      if (window.parent === window.top && (await browser.runtime.sendMessage({ type: 'dp-page-themed', cover: card ? null : cover }))) DPApply.keepCanvasClear(document);
       return;
     }
     if (!dark.matches) return;

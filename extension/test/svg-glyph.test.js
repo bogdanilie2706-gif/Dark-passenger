@@ -134,7 +134,7 @@ test('insideBigArtwork: a small animated drawing counts once its parts have colo
 
 test('glyphOnSvgShape: a dark plate under a light wordmark keeps its color, a dark icon rect does not (4.126)', () => {
   const draw = (nodes, viewBox = '0 0 317 60') => {
-    const svg = { getAttribute: () => viewBox };
+    const svg = { getAttribute: () => viewBox, getBoundingClientRect: () => R(0, 0, 317, 60) };
     svg.nodes = nodes.map(([localName, fill, w, h]) => ({ localName, fill, ownerSVGElement: svg, closest: () => null,
       getAttribute: (a) => ({ width: w, height: h })[a] || null, getBoundingClientRect: () => R(0, 0, Number(w) || 10, Number(h) || 10) }));
     svg.querySelectorAll = () => svg.nodes;
@@ -147,6 +147,12 @@ test('glyphOnSvgShape: a dark plate under a light wordmark keeps its color, a da
   assert.strictEqual(keeps(draw([['rect', NAVY, '317', '60']])), false, 'nothing light on it: ink');
   assert.strictEqual(keeps(draw([['rect', NAVY, '40', '8'], ['path', ORANGE]])), false, 'a bar of an icon');
   assert.strictEqual(keeps(draw([['path', WHITE], ['rect', NAVY, '317', '60']]), 1), false, 'not the ground of the drawing');
+  // White paper under signs in one color (kaufland.ro's logo) is paper; under a colored picture it stays.
+  const RED = 'rgb(225, 9, 21)', logo = [['path', WHITE, '300', '60'], ['path', RED, '290', '50'], ['path', RED]];
+  assert.strictEqual(keeps(draw(logo)), 'paper');
+  assert.strictEqual(keeps(draw(logo), 1), false, 'the sign is judged on the page');
+  assert.notStrictEqual(keeps(draw([['path', WHITE, '300', '60'], ['path', RED], ['path', ORANGE], ['path', NAVY]])), 'paper');
+  assert.notStrictEqual(keeps(draw([['path', WHITE, '30', '20'], ['path', RED, '290', '50']])), 'paper', 'a small white part');
 });
 
 test('templatePaint: paint a <symbol> does not set comes from its <use>, and the box gets its style back (oxfam.org.uk)', () => {

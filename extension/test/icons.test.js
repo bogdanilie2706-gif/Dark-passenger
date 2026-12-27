@@ -838,3 +838,34 @@ test('isLightDisc: a small white disc on a dark ground is drawn, on a light page
   assert.strictEqual(A.isLightDisc(box(24, '4px'), white, dark), false);
   assert.strictEqual(A.isLightDisc(box(24, '50%', 'url("a.png")'), white, dark), false);
 });
+
+test('a person cut out of the background is a photo, a sign with smooth edges is not (hotnews.ro)', () => {
+  const photo = new Uint8ClampedArray(40 * 40 * 4), sign = new Uint8ClampedArray(40 * 40 * 4);
+  for (let i = 0; i < 1600; i++) {
+    const x = i % 40, y = (i - x) / 40;
+    photo.set([60 + x * 4, 30 + y * 4, 20 + ((x + y) % 40) * 3, y > 8 ? 255 : 0], i * 4);
+    sign.set(x % 9 === 0 ? [40 + y * 5, 40 + y * 5, 40 + y * 5, 255] : [20, 20, 30, y > 8 ? 255 : 0], i * 4);
+  }
+  assert.equal(A.isCutOutPhoto(photo), true);
+  assert.equal(A.isCutOutPhoto(sign), false);
+});
+
+test('cream and pale blue pages are tinted paper, white and colored ones are not (zf.ro)', () => {
+  const c = (r, g, b, a = 1) => ({ r, g, b, a });
+  assert.equal(A.isTintedPaper(c(255, 241, 230)), true);
+  assert.equal(A.isTintedPaper(c(255, 255, 255)), false);
+  assert.equal(A.isTintedPaper(c(248, 248, 249)), false);
+  assert.equal(A.isTintedPaper(c(200, 40, 60)), false);
+});
+
+test('isCaptionMark: a tiny white square beside white caption text (hotnews.ro, 4.49)', () => {
+  const c = (r, g, b, a = 1) => ({ r, g, b, a });
+  const win = { getComputedStyle: (el) => ({ color: el.color }) };
+  const white = { color: 'rgb(255, 255, 255)' };
+  const box = (width, height) => ({ width, height });
+  assert.equal(A.isCaptionMark(box('10px', '10px'), c(255, 255, 255), white, win), true);
+  assert.equal(A.isCaptionMark(box('10px', '10px'), c(255, 255, 255), { color: 'rgb(20, 20, 20)' }, win), false, 'dark text beside it');
+  assert.equal(A.isCaptionMark(box('200px', '10px'), c(255, 255, 255), white, win), false, 'a bar');
+  assert.equal(A.isCaptionMark(box('10px', '10px'), c(200, 30, 30), { color: 'rgb(200, 30, 30)' }, win), false);
+  assert.equal(A.isCaptionMark(box('10px', '10px'), c(255, 255, 255), null, win), false);
+});

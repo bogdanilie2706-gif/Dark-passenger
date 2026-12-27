@@ -1547,6 +1547,11 @@
               iconBar = true;
               m = { same: true, css: bgCss };
             }
+            // The small white square before the white caption of a photo (hotnews.ro).
+            if (!iconBar && el !== html && el !== body && !el.firstElementChild && isCaptionMark(cs, bg, (el.nextElementSibling || el.previousElementSibling), win) && overPicture(st, win, el)) {
+              iconBar = true;
+              m = { same: true, css: bgCss };
+            }
             if (!iconBar && el !== html && el !== body && !el.firstElementChild && isLightDisc(cs, bg, originalParentBg(st, win, el)) && !(el.textContent || '').trim() &&
               ['::before', '::after'].every((p) => /^(none|normal|"")$/.test(win.getComputedStyle(el, p).content))) {
               iconBar = true;
@@ -1756,7 +1761,11 @@
               if (remove) {
                 writes.push(['background-image', 'none']);
                 bgImagesRemoved++;
-                if (!bg || bg.a === 0) {
+                // On a tinted light page the box takes the page's color: a gray column stood on zf.ro's cream page, whose
+                // picture is only the thin line beside it.
+                if ((!bg || bg.a === 0) && !isRoot && isTintedPaper(originalParentBg(st, win, el))) {
+                  // nothing to paint: what is under it shows
+                } else if (!bg || bg.a === 0) {
                   writes.push(['background-color', defaultBgCss]);
                   bgWritten = true;
                   bgEff = defaultBg;
@@ -1967,6 +1976,10 @@
             writes.push(['color-scheme', st.canvasClear || 'dark']);
           }
           if (el === body && st.canvasClear === 'light') writes.push(['color-scheme', 'dark']); // fields and scrollbars
+          // An SVG file in an <object> is a light document: on our dark page the browser puts white paper under it.
+          // Made for a dark bar (gsmarena.com's white logo), it stays see-through.
+          if (/^(object|embed)$/.test(el.localName) && /svg/i.test((el.getAttribute('type') || '') + (el.getAttribute('data') || el.getAttribute('src') || '')) &&
+            Color.rgbToOklch(originalParentBg(st, win, el)).l < 0.6) writes.push(['color-scheme', 'light']);
           if (writes.length) { jobs.push([el, writes, hasTransition(cs) ? motionOnly(cs.transitionProperty) : ""]); jobOf.set(el, writes); }
           const into = el.parentElement && el.parentElement.shadowRoot; // not pEl0: that is the host for its inner elements too
           if (into && forcesSlotted(into)) {
@@ -4375,6 +4388,13 @@
     const o = Color.rgbToOklch(line);
     return o.l < 0.4 && o.c < 0.05 ? { r: 235, g: 235, b: 235, a: line.a } : null;
   }
+  /** A tiny empty box in the near-white color of the text beside it. */
+  function isCaptionMark(cs, bg, beside, win) {
+    const w = parseFloat(cs.width), h = parseFloat(cs.height);
+    if (!(w > 0 && w <= 16 && h > 0 && h <= 16) || !(bg.a > 0.9) || !beside || Color.rgbToOklch(bg).l < 0.9) return false;
+    return sameColor(Color.parse(win.getComputedStyle(beside).color), bg);
+  }
+
   /** Pure: a computed transform that turns or skews the box (a slash made of a 1px box). */
   function isSlanted(transform) {
     const m = /^matrix\(([^)]+)\)$/.exec(transform || '');
@@ -4538,6 +4558,7 @@
       const lines = []; // light ones
       let plate = null; // the first painted shape, when it is a dark rect that fills the drawing
       let onPlate = false;
+      let paper = null; // the first painted shape, when it is white and as big as the drawing (kaufland.ro's red logo)
       for (const s of svg.querySelectorAll('path, rect, circle, ellipse, polygon')) {
         const look = win.getComputedStyle(s);
         const line = Color.parse(look.stroke);
@@ -4553,6 +4574,7 @@
             coversViewBox(s.getAttribute('width'), s.getAttribute('height'), svg.getAttribute('viewBox'))) plate = s;
         else if (plate && o.l >= SVG_BACKDROP_L) onPlate = true;
         fills.push({ L: o.l, C: o.c, h: o.h });
+        if (fills.length === 1 && f.a > 0.9 && o.l >= 0.97 && fillsDrawing(s.getBoundingClientRect(), svg.getBoundingClientRect())) paper = s;
         if (o.l < SVG_BACKDROP_L && o.c < SVG_BACKDROP_C) continue;
         const sym = s.closest('symbol');
         shapes.push({ node: s, rect: s.getBoundingClientRect(), L: o.l, C: o.c, rgb: f, sym,
@@ -4564,13 +4586,19 @@
       const order = new Map();
       let i = 0;
       for (const d of svg.querySelectorAll('*')) order.set(d, i++);
-      info = { shapes, lines, multi: isMulticolorArtwork(fills), blackWhite: isBlackAndWhite(fills, strokes), order, plate: onPlate ? plate : null };
+      // Only under flat signs in one color, on a light page; a colored picture keeps its paper.
+      const st = states.get(svg.ownerDocument);
+      if (paper && !(fills.length > 1 && fills.slice(1).every((f) => f.L < 0.75 && f.C >= 0.1) && !isMulticolorArtwork(fills) &&
+        (!st || Color.rgbToOklch(originalParentBg(st, win, svg)).l >= 0.6))) paper = null;
+      if (paper) shapes.splice(shapes.findIndex((s) => s.node === paper), 1);
+      info = { shapes, lines, paper, multi: isMulticolorArtwork(fills), blackWhite: isBlackAndWhite(fills, strokes), order, plate: onPlate ? plate : null };
       cache.set(svg, info);
     }
     if (info.blackWhite) return L >= BW_PAPER_L ? 'paper' : false;
     // A dark plate under a light wordmark is a surface, not ink: lifted like text it became a light box
     // around livescience.com's logo (4.126).
     if (info.plate === el) return true;
+    if (info.paper === el) return 'paper';
     // A box with light lettering drawn on it is a plate, whatever its color (prosport.ro's red and black halves
     // turned pink and gray under their white letters).
     // A disc too (nivea.com's blue logo turned pale, its white name with it, 4.171); under a dark one a light gray
@@ -4597,6 +4625,10 @@
     return before.length > 0 && glyphOnShapes(L, el.getBoundingClientRect(), before);
   }
 
+  /** Pure: a shape about as big as the whole drawing. */
+  function fillsDrawing(r, all) {
+    return all.width > 0 && all.height > 0 && r.width >= 0.7 * all.width && r.height >= 0.7 * all.height;
+  }
   const PLATE_LETTER_L = 0.9;
   /** A <path> that draws one full circle: a start and arcs only, all of one radius. */
   function isDiscPath(el) {
@@ -4879,13 +4911,20 @@
         const seen = entries.filter((e) => e.isIntersecting).map((e) => e.target);
         if (!seen.length) return;
         for (const el of seen) { a.photoIo.unobserve(el); st.photoSeen.add(el); }
-        const pictures = Array.from(a.doc.querySelectorAll('canvas, video, img')).map((m) => m.getBoundingClientRect());
-        const alone = seen.filter((el) => {
-          const r = el.getBoundingClientRect();
-          return el.isConnected && r.width > 0 && !pictures.some((b) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top);
-        });
-        for (const el of alone) a.roots.add(el);
-        if (alone.length) scheduleFlush();
+        const look = (list) => {
+          if (active !== a) return [];
+          const pictures = Array.from(a.doc.querySelectorAll('canvas, video, img')).map((m) => m.getBoundingClientRect());
+          const alone = new Set(list.filter((el) => {
+            const r = el.getBoundingClientRect();
+            return el.isConnected && r.width > 0 && !pictures.some((b) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top);
+          }));
+          for (const el of alone) a.roots.add(el);
+          if (alone.size) scheduleFlush();
+          return list.filter((el) => !alone.has(el));
+        };
+        // A picture that takes its room a moment later pushes the text below it only then (bbc.com's articles).
+        const rest = look(seen);
+        if (rest.length) a.win.setTimeout(() => { const still = look(rest); if (still.length) a.win.setTimeout(() => look(still), 1500); }, 400);
       });
     }
     for (const el of st.photoText) a.photoIo.observe(el);
@@ -5225,9 +5264,42 @@
     }
     return false;
   }
+  /**
+   * Pure: a small picture with many different solid colors, none of them common: a photo. Signs and logos have a few flat
+   * colors; their smooth edges are see-through or a mix of two of them.
+   */
+  function isCutOutPhoto(data) {
+    const seen = new Map();
+    let n = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 250) continue;
+      n++;
+      const k = (data[i] >> 4) << 8 | (data[i + 1] >> 4) << 4 | data[i + 2] >> 4;
+      seen.set(k, (seen.get(k) || 0) + 1);
+    }
+    if (n < 300) return false;
+    let often = 0; // different colors that cover something
+    for (const c of seen.values()) if (c >= 3) often++;
+    const top = [...seen.values()].sort((a, b) => b - a).slice(0, 4).reduce((a, b) => a + b, 0);
+    return often >= PHOTO_COLORS && top < PHOTO_TOP_SHARE * n;
+  }
+  const PHOTO_COLORS = 40;
+  const PHOTO_TOP_SHARE = 0.6;
+
+  /** Pure: a light page color that is not white (cream, pale blue). */
+  function isTintedPaper(c) {
+    if (!c || !(c.a >= 0.9)) return false;
+    const o = Color.rgbToOklch(c);
+    return o.l >= 0.88 && o.c >= 0.012;
+  }
+
   /** A logo with light parts made for the dark bar it stands on (digisport.ro: its white letters turned black). */
-  function madeForDark(doc, img, cls) {
+  function madeForDark(doc, img, cls, data) {
     const st = states.get(doc);
+    // A person cut out of the background (hotnews.ro's authors on their own blue disc): a photo, not a sign.
+    if (data && isCutOutPhoto(data)) return true;
+    const own = doc.defaultView && Color.parse(doc.defaultView.getComputedStyle(img).backgroundColor);
+    if (own && own.a >= 0.9 && Color.rgbToOklch(own).c >= 0.08 && Color.rgbToOklch(own).l < 0.7) return true; // drawn for the color behind it
     if (!(cls.lightFrac >= 0.08) || !st || !doc.defaultView) return false;
     if (onDarkGround(st, doc.defaultView, img)) return true;
     st.lightLogos.add(img); // the site's stylesheet may color the bar later
@@ -5886,7 +5958,7 @@
       return 'tainted';
     }
     const cls = classifyIconPixels(data, w, h);
-    if ((cls.darkInk || cls.backdrop || cls.invert) && madeForDark(doc, img, cls)) return 'checked';
+    if ((cls.darkInk || cls.backdrop || cls.invert) && madeForDark(doc, img, cls, data)) return 'checked';
     if (cls.darkInk && recolorIcon(doc, img, img, 0, 0, { pixels: liftDarkInkPixels })) return 'recolored';
     if (siteFilter && !cls.backdrop && !cls.invert && liftGrayLogo(doc, img, siteFilter, data, w, h)) return 'checked';
     if (textShaped && !cls.invert) {
@@ -6182,7 +6254,13 @@
     // would sit under now-light lettering: it goes, and the copy stays in the content box.
     if (view) {
       const bg = Color.parse(view.getComputedStyle(img).backgroundColor);
-      if (bg && bg.a >= 0.5 && Color.rgbToOklch(bg).l >= 0.8) img.style.setProperty('background-color', 'transparent', 'important');
+      if (bg && bg.a >= 0.5 && Color.rgbToOklch(bg).l >= 0.8) {
+        // On a photo the now light letters need a dark chip instead (the name tag on storia.ro's pictures).
+        const st = states.get(doc);
+        const laid = (e) => !!e && /^(absolute|fixed)$/.test(view.getComputedStyle(e).position);
+        const onPhoto = !!st && (laid(img) || laid(img.parentElement) || overPicture(st, view, img));
+        img.style.setProperty('background-color', onPhoto ? 'rgb(32, 33, 36)' : 'transparent', 'important');
+      }
     }
     img.style.setProperty('background-origin', 'content-box', 'important');
     img.style.setProperty('background-image', Color.cssUrl(url), 'important');
@@ -6289,7 +6367,7 @@
         const cls = classifyIconPixels(data, w, h);
         const nw = src.naturalWidth || src.width;
         const nh = src.naturalHeight || src.height;
-        if ((cls.darkInk || cls.backdrop || cls.invert) && madeForDark(doc, img, cls)) return;
+        if ((cls.darkInk || cls.backdrop || cls.invert) && madeForDark(doc, img, cls, data)) return;
         if (cls.darkInk) withPaused(() => { if (!recolorIcon(doc, img, src, nw, nh, { pixels: liftDarkInkPixels })) backdropIcon(img); });
         else if (!cls.backdrop && !cls.invert && isFlatWhite(doc, src, data, w, h)) withPaused(() => recolorIcon(doc, img, src, nw, nh, { clearWhite: true }));
         else if (cls.backdrop) withPaused(() => { if (!recolorIcon(doc, img, src, nw, nh)) backdropIcon(img); });
@@ -7718,7 +7796,7 @@
 
   const api = {
     addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 
