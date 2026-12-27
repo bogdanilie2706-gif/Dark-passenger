@@ -1698,7 +1698,10 @@
                 : bg.a > 0.9 && Color.luminance(bg) < DARK_GROUND_LUM && lightTextIn(el, win, st.textColor))) remove = false;
               // 4.101: a wide picture whose text all sits on boxes of their own (inkscape.org's hero
               // slides: a caption chip and link cards) is an illustration, not a texture behind text.
-              if (remove && !isRoot && hasText && String(cs.backgroundRepeat).split(',').every((x) => x.trim() === 'no-repeat') &&
+              // A layer over the whole window, tiled with a see-through black picture, dims the page behind a dialog
+              // (FancyBox 2 on makita.ro): with our color instead the page behind was gone.
+              const dims = remove && !isRoot && hasText && cs.position === 'fixed' && (!bg || bg.a === 0) && r.width >= vw - 20 && r.height >= vh - 20;
+              if (remove && !isRoot && hasText && (dims || String(cs.backgroundRepeat).split(',').every((x) => x.trim() === 'no-repeat')) &&
                 (parseFloat(cs.textIndent) <= -500 || parseFloat(cs.fontSize) === 0 || textOnOwnBoxes(el, win))) remove = false;
               // 4.84: a kept picture behind text may be a washed-out near-white texture (investopedia's
               // sidebar): read it later and drop it if so; once known, every re-theme drops it again.
@@ -6525,6 +6528,71 @@
     if (!n || light < n * LIGHT_GROUND_SHARE) return null;
     return Color.toCss({ r: Math.round(sum[0] / light), g: Math.round(sum[1] / light), b: Math.round(sum[2] / light), a: 1 });
   }
+  const TEXT_GROUND_L = 0.72;
+  const TEXT_GROUND_MAX_TEXTS = 30;
+  /** Pure: the part of a picture (sw x sh) that `background-size: cover` shows in a box, or null (a position in px). */
+  function coverCrop(sw, sh, bw, bh, position) {
+    const pos = /^([\d.]+)% ([\d.]+)%$/.exec(String(position).trim());
+    if (!pos || !(sw > 0 && sh > 0 && bw > 0 && bh > 0)) return null;
+    const scale = Math.max(bw / sw, bh / sh);
+    const w = bw / scale;
+    const h = bh / scale;
+    return { x: (sw - w) * pos[1] / 100, y: (sh - h) * pos[2] / 100, w, h };
+  }
+  /**
+   * Pure: the mean color of an n x n picture under dark texts [{ c, box: [x0, y0, x1, y1] in shares }], or null unless
+   * the picture is light and lets the designer's color be read under every one of them.
+   */
+  function groundUnderTexts(data, n, texts) {
+    const sum = [0, 0, 0];
+    let all = 0;
+    for (const { c, box } of texts) {
+      const at = (v) => Math.max(0, Math.min(n - 1, Math.floor(v * n)));
+      const mine = [0, 0, 0];
+      let count = 0;
+      let light = 0;
+      for (let y = at(box[1]); y <= at(box[3] - 1e-6); y++) {
+        for (let x = at(box[0]); x <= at(box[2] - 1e-6); x++) {
+          const i = (y * n + x) * 4;
+          count++;
+          if (data[i + 3] < 250 || Color.rgbToOklch({ r: data[i], g: data[i + 1], b: data[i + 2] }).l < TEXT_GROUND_L) continue;
+          light++;
+          for (let k = 0; k < 3; k++) mine[k] += data[i + k];
+        }
+      }
+      if (!light || light < count * LIGHT_GROUND_SHARE) return null;
+      if (Color.contrast(c, { r: mine[0] / light, g: mine[1] / light, b: mine[2] / light, a: 1 }) < 4.5) return null;
+      for (let k = 0; k < 3; k++) sum[k] += mine[k];
+      all += light;
+    }
+    return all ? Color.toCss({ r: Math.round(sum[0] / all), g: Math.round(sum[1] / all), b: Math.round(sum[2] / all), a: 1 }) : null;
+  }
+  /** The texts drawn straight on el's picture, with the page's colors; [] when one of them is light (or there are none). */
+  function darkTextsOn(el, win, colors) {
+    const r = el.getBoundingClientRect();
+    const out = [];
+    if (!(r.width > 0 && r.height > 0)) return out;
+    const walker = el.ownerDocument.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+    const done = new Set();
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      const p = t.parentElement;
+      if (!t.nodeValue.trim() || done.has(p)) continue;
+      done.add(p);
+      const b = p.getBoundingClientRect();
+      if (!(b.width > 1 && b.height > 1)) continue;
+      let own = false;
+      for (let q = p; q && q !== el && !own; q = q.parentElement) {
+        const cs = win.getComputedStyle(q);
+        const bg = Color.parse(cs.backgroundColor);
+        own = cs.visibility === 'hidden' || (!!bg && bg.a >= OWN_BOX_ALPHA) || cs.backgroundImage !== 'none';
+      }
+      if (own) continue;
+      const c = Color.parse(colors.get(p) || win.getComputedStyle(p).color);
+      if (!c || Color.rgbToOklch(c).l >= MID_GROUND_TEXT_L || out.length >= TEXT_GROUND_MAX_TEXTS) return [];
+      out.push({ c, box: [(b.left - r.left) / r.width, (b.top - r.top) / r.height, (b.right - r.left) / r.width, (b.bottom - r.top) / r.height] });
+    }
+    return out;
+  }
   const LIGHT_GROUND_L = 0.8;
   const LIGHT_GROUND_SHARE = 0.85;
   /** Pure: SVG source with its light fills mapped by `mapBg(css, color)`; `mid`: middle tones too, all of them dark. */
@@ -6723,6 +6791,16 @@
             return finish(light ? { light } : false);
           }
           drop = isLightTexturePixels(data);
+          // A product photo beside the headline: only the part under the dark texts is light (sparkfun.com's slides).
+          if (!drop && !light && !crop && /^cover$/.test(cs.backgroundSize)) {
+            const texts = darkTextsOn(el, doc.defaultView, getState(doc).textColor);
+            const seen = texts.length ? coverCrop(sw, sh, box.w, box.h, cs.backgroundPosition) : null;
+            if (seen) {
+              ctx.clearRect(0, 0, TEXTURE_SAMPLE, TEXTURE_SAMPLE);
+              ctx.drawImage(src, seen.x, seen.y, seen.w, seen.h, 0, 0, TEXTURE_SAMPLE, TEXTURE_SAMPLE);
+              light = groundUnderTexts(ctx.getImageData(0, 0, TEXTURE_SAMPLE, TEXTURE_SAMPLE).data, TEXTURE_SAMPLE, texts);
+            }
+          }
           ground = !drop && isLightGroundPixels(data);
           mid = !drop && !ground && darkText && isLightGroundPixels(data, MID_GROUND_L, MID_GROUND_SHARE);
         }
@@ -7482,7 +7560,7 @@
   }
 
   const api = {
-    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };

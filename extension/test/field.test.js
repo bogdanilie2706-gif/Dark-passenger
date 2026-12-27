@@ -121,6 +121,21 @@ test('lightGroundColor: a light title-bar picture is the ground of its text; pho
   assert.equal(lightGroundColor([]), null);
 });
 
+test('groundUnderTexts: dark texts keep their color on the light part of a photo; not when one lies on the product (sparkfun.com)', () => {
+  const { groundUnderTexts, coverCrop } = require('../lib/apply.js');
+  const n = 4;
+  const data = [];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) data.push(...(x < 2 ? [240, 240, 240, 255] : [120, 30, 20, 255]));
+  const ink = { r: 35, g: 60, b: 90, a: 1 };
+  assert.equal(groundUnderTexts(data, n, [{ c: ink, box: [0, 0, 0.5, 0.25] }, { c: ink, box: [0.1, 0.5, 0.45, 1] }]), 'rgb(240, 240, 240)');
+  assert.equal(groundUnderTexts(data, n, [{ c: ink, box: [0, 0, 0.5, 0.25] }, { c: ink, box: [0.6, 0.5, 0.9, 1] }]), null);
+  assert.equal(groundUnderTexts(data, n, [{ c: { r: 170, g: 170, b: 170, a: 1 }, box: [0, 0, 0.5, 0.25] }]), null);
+  assert.equal(groundUnderTexts(data, n, []), null);
+  assert.deepEqual(coverCrop(200, 100, 100, 100, '50% 50%'), { x: 50, y: 0, w: 100, h: 100 });
+  assert.deepEqual(coverCrop(200, 100, 100, 100, '0% 0%'), { x: 0, y: 0, w: 100, h: 100 });
+  assert.equal(coverCrop(200, 100, 100, 100, '10px 0px'), null);
+});
+
 test('isLightTextGradient: dark-to-middle gradients keep light text (mariadb.org); light, even-dark-to-light ones do not', () => {
   const { isLightTextGradient } = require('../lib/apply.js');
   assert.equal(isLightTextGradient({ r: 116, g: 164, b: 199, a: 1 }, { r: 53, g: 88, b: 114, a: 1 }), true);

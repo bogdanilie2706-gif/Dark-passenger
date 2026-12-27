@@ -395,6 +395,18 @@ test('buildMapping: see-through neutral boxes end dark, dark ones stay (4.128, e
   assert.deepStrictEqual([...m['bg|72,73,74,0.7']], [72, 73, 74]);
 });
 
+test('buildMapping: a near-white box on a silver one ends dark, not middle gray (7-zip.org news boxes)', () => {
+  const silver = [192, 192, 192, 1];
+  const rows = [
+    { prop: 'bg', light: [255, 255, 255, 1], ctx: ctx({ areaFrac: 1, depth: 0, tag: 'body' }) },
+    { prop: 'bg', light: silver, ctx: ctx({ areaFrac: 0.01, depth: 4, tag: 'table', hasText: true }) },
+    { prop: 'bg', light: [255, 248, 248, 1], ctx: ctx({ areaFrac: 0.004, depth: 6, tag: 'tr', hasText: true, parentBgLight: silver }) },
+  ];
+  const L = (opts) => M.rgbToOklab(T.buildMapping(model, rows, opts).mapping['bg|255,248,248,1'])[0];
+  assert.ok(L({}) <= 0.39, `with the cap: ${L({})}`);
+  assert.ok(L({ paper: false }) > 0.39, `without it: ${L({ paper: false })}`);
+});
+
 test('whiteTextBars: bars whose text is all white, links included (sport.ro)', () => {
   const T = require('../lib/theme.js');
   const green = [38, 179, 75, 1], orange = [240, 150, 20, 1];

@@ -153,7 +153,7 @@
   const BRIGHT_BAR_L = 0.45; // bright saturated bars above ACCENT_MAX_L end here (4.108)
   const BRIGHT_BAR_TRIGGER = 0.65; // ...when the model left them this light (mailchimp's yellow at 0.6 was approved)
   const ACCENT_MIN_C = 0.09; // muted decorative tints (joshwcomeau clouds/footer, C ~0.07) are not accents
-  const MAPPING_REV = 19; // 19: a colored bar with white text gets dark enough for the text to stay white; 18: see-through neutral boxes are dark, never a middle gray (4.128); 17: a neutral near-black bg covering a viewport sets the page shade (4.107); 16: bright saturated bars take a deep shade (4.108); 15: text/link/border rows weighted by area capped at 0.01 (4.86); 14: page takes the site's own tinted near-black (4.70); 13: site tint on neutral dark surfaces (4.52); 12: accent surfaces drop at most 0.2 L (4.50); 11: page canvas capped at target + 0.02 (4.45); 10: smaller layout separation step (4.33); 2: page canvas surface + layout separation (4.9); 3: big-surface prior (5.1f); 4: rows read with transitions frozen (4.20); 5: dark bgs kept (4.22); 6: accent surfaces darker (4.24); 7: gray borders (4.25); 8: border cap dropped (eval: border ΔE 17.0 -> 22.0), muted tints not accents (4.23); 9: page surfaces target L 0.21 (Q7)
+  const MAPPING_REV = 20; // 20: near-white boxes are dark, never a middle gray (7-zip.org); 19: a colored bar with white text gets dark enough for the text to stay white; 18: see-through neutral boxes are dark, never a middle gray (4.128); 17: a neutral near-black bg covering a viewport sets the page shade (4.107); 16: bright saturated bars take a deep shade (4.108); 15: text/link/border rows weighted by area capped at 0.01 (4.86); 14: page takes the site's own tinted near-black (4.70); 13: site tint on neutral dark surfaces (4.52); 12: accent surfaces drop at most 0.2 L (4.50); 11: page canvas capped at target + 0.02 (4.45); 10: smaller layout separation step (4.33); 2: page canvas surface + layout separation (4.9); 3: big-surface prior (5.1f); 4: rows read with transitions frozen (4.20); 5: dark bgs kept (4.22); 6: accent surfaces darker (4.24); 7: gray borders (4.25); 8: border cap dropped (eval: border ΔE 17.0 -> 22.0), muted tints not accents (4.23); 9: page surfaces target L 0.21 (Q7)
   const mappingVersion = (model) => model.version + '/m' + MAPPING_REV;
 
   /** Predict dark colors for all rows and reduce them to one rgb per (prop, light color). */
@@ -189,6 +189,10 @@
    * Pure: keys of the colored bars whose text is white on the light page, with no dark text on them. Where the
    * bar's new color is a middle tone, white misses 4.5:1 and the text turned black (sport.ro's green menu row).
    */
+  // Near-white boxes on a gray one are never mid gray: the model wavers there between designers who keep them white and those who
+  // turn them dark, and its average (L 0.55-0.65) was a gray slab with dark links on 7-zip.org's news boxes.
+  const PAPER = { lightMin: 0.93, maxC: 0.02, groundMin: 0.6, groundMax: 0.88, maxL: 0.38 };
+
   function whiteTextBars(rows) {
     const white = new Set();
     const dark = new Set();
@@ -244,6 +248,12 @@
     const canvasKey = canvas ? keyOf('bg', canvas.light) : null;
     const big = opts.big === undefined ? BIG : opts.big;
     const whiteBars = whiteTextBars(rows);
+    const onGray = new Set(); // boxes whose ground is a neutral gray
+    for (const r of rows) {
+      if (r.prop !== 'bg' || !r.ctx || !r.ctx.parentBgLight) continue;
+      const o = M.rgbToOklab(r.ctx.parentBgLight);
+      if (o[0] >= PAPER.groundMin && o[0] <= PAPER.groundMax && Math.hypot(o[1], o[2]) <= PAPER.maxC) onGray.add(keyOf('bg', r.light));
+    }
     const mapping = {};
     for (const [k, e] of acc) {
       let L = e[0] / e[3];
@@ -260,6 +270,7 @@
         continue;
       }
       if (glass && ll[0] >= GLASS.lightMin) L = Math.min(L, GLASS.maxL);
+      if (k.startsWith('bg|') && ll[0] >= PAPER.lightMin && lc <= PAPER.maxC && onGray.has(k) && opts.paper !== false) L = Math.min(L, PAPER.maxL);
       if (big && (bigArea.get(k) || 0) >= big.minArea && ll[0] >= big.lightMin) {
         const L2 = big.target + big.keep * (L - big.target);
         // A lifted near-black keeps an invisible tint that becomes visible (HN: rgb(25,14,13)):
