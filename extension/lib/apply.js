@@ -1755,9 +1755,10 @@
                 writes.push(['background-image', mark]);
               }
               const plain = !isRoot && !hasText; // no text on it: only a picture without any drawing in it is of interest
-              if (remove && !inline && !isRoot && isHeaderStrip(cs, r.width, r.height, vw)) {
+              const strip = remove && !inline && !isRoot && isHeaderStrip(cs, r.width, r.height, vw);
+              if (strip || (remove && !inline && !isRoot && isHeaderPicture(cs, r.top + win.scrollY, r.width, r.height, (el.textContent || '').trim().length))) {
                 const t = bgTextureDone.get(el);
-                if (t === undefined) queueHeaderStrip(doc, el, img, defaultBg);
+                if (t === undefined) queueHeaderStrip(doc, el, img, defaultBg, !strip);
                 else if (t && t.bar) {
                   remove = false;
                   bgEff = Object.assign(Color.parse(t.bar), { picture: true });
@@ -7412,8 +7413,66 @@
     const mean = { r: Math.round(sum[0] / m), g: Math.round(sum[1] / m), b: Math.round(sum[2] / m), a: 1 };
     return n && Color.rgbToOklch(mean).c >= HEADER_STRIP_C ? Color.toCss(mean) : null;
   }
+  const HEADER_PIC_MAX_H = 260;
+  const HEADER_PIC_MAX_TEXT = 200; // characters
+  /** Pure: the box at the top of an older page whose picture holds the site's name and drawing, with few texts on it. Unit-tested. */
+  function isHeaderPicture(cs, top, w, h, chars) {
+    return top < 300 && w >= 600 && h >= 40 && h <= HEADER_PIC_MAX_H && chars <= HEADER_PIC_MAX_TEXT && /^auto( auto)?$/.test(cs.backgroundSize) && !/-\d/.test(cs.backgroundPosition);
+  }
+  /**
+   * Pure: the mean color of such a picture once it fits the dark page, or null. A dark or colored one stays as it is
+   * (romaniafilm.ro's blue sky); on a light one (lyx.org, samba.org) white becomes `base` and black light, and the
+   * color in every pixel stays. Changes the RGBA data in place. Unit-tested.
+   */
+  function headerPicture(data, base) {
+    const n = Math.floor(data.length / 4);
+    const step = Math.max(1, Math.floor(n / 5000));
+    const mean = [0, 0, 0];
+    let seen = 0;
+    let light = 0;
+    let clear = 0;
+    for (let i = 0; i < n; i += step) {
+      const k = i * 4;
+      if (data[k + 3] < 20) clear++;
+      if (data[k + 3] < 250) continue;
+      seen++;
+      if (Color.rgbToOklch({ r: data[k], g: data[k + 1], b: data[k + 2] }).l >= GROUND_MEAN_L) light++;
+      for (let j = 0; j < 3; j++) mean[j] += data[k + j];
+    }
+    if (clear * step > n * 0.5) { // only letters and drawings on see-through paper (samba.org): the black ones turn light
+      if (!seen) return null;
+      for (let k = 0; k < n * 4; k += 4) {
+        const hi = Math.max(data[k], data[k + 1], data[k + 2]);
+        if (!data[k + 3] || hi >= 110 || hi - Math.min(data[k], data[k + 1], data[k + 2]) > 40) continue;
+        for (let j = 0; j < 3; j++) data[k + j] = 240 - data[k + j];
+      }
+      return Color.toCss(Object.assign({}, base, { a: 1 }));
+    }
+    if (seen * step < n * 0.5) { // a half see-through sheet: as it looks on white paper
+      for (let k = 0; k < n * 4; k += 4) {
+        const a = data[k + 3] / 255;
+        for (let j = 0; j < 3; j++) data[k + j] = data[k + j] * a + 255 * (1 - a);
+        data[k + 3] = 255;
+      }
+      return headerPicture(data, base);
+    }
+    if (light < seen * 0.3) {
+      const m = { r: Math.round(mean[0] / seen), g: Math.round(mean[1] / seen), b: Math.round(mean[2] / seen), a: 1 };
+      return Color.rgbToOklch(m).l < HEADER_STRIP_MAX_L ? Color.toCss(m) : null;
+    }
+    if (light < seen * 0.6) return null; // half and half: a photo
+    for (let k = 0; k < n * 4; k += 4) {
+      if (!data[k + 3]) continue;
+      const lo = Math.min(data[k], data[k + 1], data[k + 2]);
+      const ink = (255 - Math.max(data[k], data[k + 1], data[k + 2])) * 0.9;
+      data[k] = data[k] - lo + (base.r * lo) / 255 + ink;
+      data[k + 1] = data[k + 1] - lo + (base.g * lo) / 255 + ink;
+      data[k + 2] = data[k + 2] - lo + (base.b * lo) / 255 + ink;
+    }
+    return Color.toCss(Object.assign({}, base, { a: 1 }));
+  }
   /** Such a bar was made dark like any texture behind text; when it turns out to be a colored one, it comes back. Same host only (Q10). */
-  function queueHeaderStrip(doc, el, img, base) {
+  function queueHeaderStrip(doc, el, img, base, whole) { // whole: a picture of the header, not a strip
     bgTextureDone.set(el, false);
     let abs = null;
     try { abs = new URL(bgLogoUrl({ backgroundImage: img, backgroundRepeat: 'no-repeat' }), doc.baseURI); } catch (e) { return; }
@@ -7427,7 +7486,8 @@
       const ctx = c.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(src, 0, 0);
       const id = ctx.getImageData(0, 0, c.width, c.height);
-      const bar = coloredStrip(id.data, base);
+      if (whole && (c.width < 0.6 * el.offsetWidth || c.height < 0.5 * el.offsetHeight || c.height > 2 * el.offsetHeight)) return;
+      const bar = whole ? headerPicture(id.data, base) : coloredStrip(id.data, base);
       if (!bar) return;
       ctx.putImageData(id, 0, 0);
       const url = Color.cssUrl(c.toDataURL('image/png'));
@@ -8444,7 +8504,7 @@
 
   const api = {
     addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 

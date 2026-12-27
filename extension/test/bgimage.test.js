@@ -274,3 +274,21 @@ test('isDivider: a wide low empty shape, not an icon or a whole section (4.49, C
   assert.strictEqual(A.isDivider({ ...ps, height: '552px' }, '""'), false);
   assert.strictEqual(A.isDivider(ps, '"x"'), false);
 });
+
+test('headerPicture: a blue one stays, a light one gets dark paper and keeps its colors, half a photo is dropped (4.49)', () => {
+  const make = (f) => { const d = new Uint8ClampedArray(400); for (let i = 0; i < 100; i++) d.set(f(i), i * 4); return d; };
+  const base = { r: 20, g: 24, b: 30 };
+  const blue = make(() => [40, 110, 200, 255]);
+  assert.match(A.headerPicture(blue, base), /40, 110, 200/);
+  assert.deepStrictEqual(Array.from(blue.slice(0, 3)), [40, 110, 200]);
+  const lyx = make((i) => (i < 80 ? [255, 255, 255, 255] : i < 90 ? [220, 30, 30, 255] : [0, 0, 0, 255]));
+  assert.ok(A.headerPicture(lyx, base));
+  assert.deepStrictEqual(Array.from(lyx.slice(0, 3)), [20, 24, 30]);
+  assert.ok(lyx[320] > 200 && lyx[321] < 80, 'red stays red');
+  assert.ok(lyx[380] > 200, 'black letters turn light');
+  assert.strictEqual(A.headerPicture(make((i) => (i < 45 ? [250, 250, 250, 255] : [60, 60, 60, 255])), base), null);
+  const cs = { backgroundSize: 'auto', backgroundPosition: '50% 0%' };
+  assert.strictEqual(A.isHeaderPicture(cs, 0, 816, 100, 59), true);
+  assert.strictEqual(A.isHeaderPicture(cs, 0, 1280, 1953, 59), false);
+  assert.strictEqual(A.isHeaderPicture(cs, 0, 816, 100, 900), false);
+});
