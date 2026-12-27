@@ -247,3 +247,30 @@ test('darkenPaperPixels: the white of a drawing on paper gets dark, its colors s
   assert.strictEqual(A.darkenPaperPixels(photo, base), false);
   assert.strictEqual(photo[0], 255);
 });
+
+test('isPseudoBackdrop: only a big layer under the texts (4.49, TensorFlow)', () => {
+  const ps = { position: 'absolute', zIndex: '-1', width: '1440px', height: '904px' };
+  assert.strictEqual(A.isPseudoBackdrop(ps), true);
+  assert.strictEqual(A.isPseudoBackdrop({ ...ps, zIndex: 'auto' }), false);
+  assert.strictEqual(A.isPseudoBackdrop({ ...ps, width: '24px' }), false);
+});
+
+test('onDarkGround: a vivid bar of middle lightness counts only when asked for (4.49, Solr)', () => {
+  const doc = { body: {}, documentElement: {} };
+  const ground = (css) => {
+    const bar = {};
+    const el = { parentElement: bar, parentNode: bar, ownerDocument: doc };
+    return [false, true].map((v) => A.onDarkGround({ origBgCss: new Map([[bar, css]]) }, null, el, v));
+  };
+  assert.deepStrictEqual(ground('rgb(217, 65, 30)'), [false, true]);
+  assert.deepStrictEqual(ground('rgb(20, 20, 30)'), [true, true]);
+  assert.deepStrictEqual(ground('rgb(150, 150, 150)'), [false, false]);
+});
+
+test('isDivider: a wide low empty shape, not an icon or a whole section (4.49, Cassandra)', () => {
+  const ps = { position: 'absolute', width: '1152px', height: '75px' };
+  assert.strictEqual(A.isDivider(ps, '""'), true);
+  assert.strictEqual(A.isDivider({ ...ps, width: '20px' }, '""'), false);
+  assert.strictEqual(A.isDivider({ ...ps, height: '552px' }, '""'), false);
+  assert.strictEqual(A.isDivider(ps, '"x"'), false);
+});
