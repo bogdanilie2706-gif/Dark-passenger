@@ -1895,8 +1895,8 @@
               if (how === 'paper') {
                 const m = mapCached('bg', cs.fill, Color.parse(cs.fill), null);
                 if (!m.same) writes.push(['fill', m.css]);
-              } else if (how === true && (cs.fill === cs.color || !el.hasAttribute('fill') && el.parentElement.localName === 'g')) {
-                writes.push(['fill', cs.fill]); // currentColor or a group's: it would follow the color we write there
+              } else if (how === true && (cs.fill === cs.color || !el.hasAttribute('fill'))) {
+                writes.push(['fill', cs.fill]); // currentColor, or inherited: it would follow the color we write there (metacritic.com's logo disc)
               } else if (!how) {
                 const c = Color.parse(cs.fill);
                 const under = c && c.a >= 0.99 && Color.rgbToOklch(c).c >= TONE_MIN_C && bgEff ? originalParentBg(st, win, el) : null;
