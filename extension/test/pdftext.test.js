@@ -133,3 +133,16 @@ test('edges of a kept photo: a half-white outer line turns dark, white paper dra
   assert.deepStrictEqual(at(d2, 32, 32), [255, 255, 255]);
   assert.deepStrictEqual(at(d2, 24, 30), photo);
 });
+
+test('unifyText: a thin word beside a faded one on the same line gets the same ink (7.51)', () => {
+  const w = 96, h = 20;
+  const green = [213, 235, 224], dark = [68, 82, 72];
+  const ink = (x, y) => y >= 6 && y < 14 && x % 4 < 2;
+  // Left half: full black stems. Right half: thin stems, drawn as a half-way gray.
+  const before = page(w, h, (x, y) => (ink(x, y) ? (x < 48 ? [65, 64, 66] : [139, 150, 145]) : green));
+  const after = page(w, h, (x, y) => (ink(x, y) ? (x < 48 ? [140, 146, 141] : [104, 115, 107]) : dark));
+  const at = (x) => [...after.slice((8 * w + x) * 4, (8 * w + x) * 4 + 3)];
+  assert.ok(D.unifyText(before, after, w, h, [[0, 4, 96, 16]]) >= 3);
+  assert.ok(D.contrast(at(4), dark) >= 4.5);
+  assert.ok(D.contrast(at(88), dark) >= 2.2, at(88).join());
+});

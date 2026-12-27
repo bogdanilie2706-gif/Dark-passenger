@@ -2172,14 +2172,16 @@
   }
   const FADED = 3.2; // contrast
   const WAS_CLEAR = 3.8; // contrast; thin letters never reach their full color
+  const SAME_GROUND = 12; // RGB distance
   function unifyText(before, data, w, h, boxes, skip = [], paper) {
     let changed = 0;
     const bins = new ColorBins(); // around the run
     const inside = new ColorBins(); // in the run
     const inkBins = new ColorBins();
-    for (const r of textPieces(boxes, w, h)) {
+    // like: a repainted piece beside this one ({ bg, ink, use }): its ink is taken when the background is the same.
+    const repaint = (r, like) => {
       const cx = (r[0] + r[2]) / 2; const cy = (r[1] + r[3]) / 2;
-      if (skip.some((s) => cx >= s[0] && cx <= s[2] && cy >= s[1] && cy <= s[3])) continue;
+      if (skip.some((s) => cx >= s[0] && cx <= s[2] && cy >= s[1] && cy <= s[3])) return null;
       const total = (r[2] - r[0]) * (r[3] - r[1]);
       // 1. the background as drawn: the most common color (5 bits a channel) on a ring just around
       // the run (inside it, bold letters can outnumber it).
@@ -2202,15 +2204,16 @@
       }
       let mode = -1; let top = 0;
       for (const k of bins.keys) { const c = bins.n[k]; if (c > top && c >= 0.15 * ring && inside.n[k] >= 0.1 * total) { top = c; mode = k; } }
-      if (mode < 0) continue;
+      if (mode < 0) return null;
       const bg = [0, 0, 0]; let nb = 0;
       for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++) {
         const i = (y * w + x) * 4;
         if ((((before[i] >> 3) << 10) | ((before[i + 1] >> 3) << 5) | (before[i + 2] >> 3)) !== mode) continue;
         bg[0] += before[i]; bg[1] += before[i + 1]; bg[2] += before[i + 2]; nb++;
       }
-      if (nb < 0.1 * total) continue;
+      if (nb < 0.1 * total) return null;
       for (let c = 0; c < 3; c++) bg[c] /= nb;
+      if (like && Math.hypot(bg[0] - like.bg[0], bg[1] - like.bg[1], bg[2] - like.bg[2]) > SAME_GROUND) return null;
       // 2. the ink: the most common color clearly away from the background (not the farthest: a
       // colored box edge inside the run is not the text).
       const dist = (i) => Math.abs(before[i] - bg[0]) + Math.abs(before[i + 1] - bg[1]) + Math.abs(before[i + 2] - bg[2]);
@@ -2223,7 +2226,7 @@
         const k = ((before[i] >> 3) << 10) | ((before[i + 1] >> 3) << 5) | (before[i + 2] >> 3);
         inkBins.add(k);
       }
-      if (inky < 0.02 * total || inky > 0.75 * total) continue;
+      if (inky < 0.02 * total || inky > 0.75 * total) return null;
       let inkKey = -1; let inkTop = 0;
       for (const k of inkBins.keys) if (inkBins.n[k] > inkTop) { inkTop = inkBins.n[k]; inkKey = k; }
       const ink = [0, 0, 0]; let ni = 0;
@@ -2232,7 +2235,7 @@
         if ((((before[i] >> 3) << 10) | ((before[i + 1] >> 3) << 5) | (before[i + 2] >> 3)) !== inkKey) continue;
         ink[0] += before[i]; ink[1] += before[i + 1]; ink[2] += before[i + 2]; ni++;
       }
-      for (let c = 0; c < 3; c++) ink[c] /= ni;
+      for (let c = 0; c < 3; c++) ink[c] = like ? like.ink[c] : ink[c] / ni;
       const v = [ink[0] - bg[0], ink[1] - bg[1], ink[2] - bg[2]];
       const vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
       // 3. every pixel as a mix of the two; what the background and the ink look like now.
@@ -2248,8 +2251,8 @@
         alpha[p] = Math.min(1, Math.max(0, a));
         if (a < 0.08) { bgA[0] += data[i]; bgA[1] += data[i + 1]; bgA[2] += data[i + 2]; nA++; } else if (a > 0.85) { inkA[0] += data[i]; inkA[1] += data[i + 1]; inkA[2] += data[i + 2]; nI++; }
       }
-      if (!nA || !nI) continue;
-      for (let c = 0; c < 3; c++) { bgA[c] /= nA; inkA[c] /= nI; }
+      if (!nA || (!nI && !like)) return null;
+      for (let c = 0; c < 3; c++) { bgA[c] /= nA; inkA[c] /= nI || 1; }
       // A busy background now (a picture, a gradient): leave it. Text whose ink is all on one side
       // of the background (all lighter or all darker) and readable is left exactly as mapped.
       let spreadB = 0; let up = 0; let down = 0;
@@ -2265,16 +2268,16 @@
         if (lum(px) > lb) up++; else down++;
       }
       spreadB /= nA;
-      if (spreadB > 30) continue;
+      if (spreadB > 30) return null;
       const mixed = Math.min(up, down) >= Math.max(3, MIXED_SHARE * (up + down));
       // Ink that was readable on its pale box and no longer is on the dark one (7.44). Otherwise low
       // contrast alone is left to the mapping: thin anti-aliased text reads as gray here.
       const faded = !mixed && nI >= 0.05 * inky && contrast(inkA, bgA) < FADED && contrast(ink, bg) >= WAS_CLEAR && lum(ink) < lum(bg) && lum(inkA) > lb;
-      if (!mixed && !faded) continue;
+      if (!mixed && !faded && !like) return null;
       // 4. one ink: as mapped, else as designed, else the plain light or dark ink.
       const mappedInk = mapColor(Math.round(ink[0]), Math.round(ink[1]), Math.round(ink[2]), paper);
       const plain = [mapColor(0, 0, 0, paper), [20, 20, 20]];
-      let use = [mappedInk, ink.map(Math.round)].find((c) => contrast(c, bgA) >= 4.5);
+      let use = like ? like.use : [mappedInk, ink.map(Math.round)].find((c) => contrast(c, bgA) >= 4.5);
       // Faded ink gets brighter in its own hue, just enough to read.
       for (let t = 0.1; !use && faded && t < 1; t += 0.1) {
         const c = inkA.map((q, k) => Math.round(q + t * (plain[0][k] - q)));
@@ -2289,7 +2292,20 @@
         for (let c = 0; c < 3; c++) data[i + c] = Math.round(bgA[c] + a * (use[c] - bgA[c]));
       }
       changed++;
-    }
+      return { bg, ink, use, faded };
+    };
+    const pieces = textPieces(boxes, w, h);
+    const done = pieces.map((r) => repaint(r));
+    // Thin letters read as a paler ink of their own: such a piece takes the ink of its faded neighbor,
+    // or one line gets bright and dim words (7.51).
+    const spread = (k, from) => {
+      const a = pieces[k]; const b = pieces[from];
+      if (done[k] || !done[from]?.faded || !a || a[1] !== b[1] || a[3] !== b[3] || (a[0] !== b[2] && a[2] !== b[0])) return;
+      done[k] = repaint(a, done[from]);
+      if (done[k]) done[k].faded = true;
+    };
+    for (let k = 1; k < pieces.length; k++) spread(k, k - 1);
+    for (let k = pieces.length - 2; k >= 0; k--) spread(k, k + 1);
     return changed;
   }
 
