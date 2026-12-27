@@ -158,7 +158,7 @@
   const BRIGHT_BAR_L = 0.45; // bright saturated bars above ACCENT_MAX_L end here (4.108)
   const BRIGHT_BAR_TRIGGER = 0.65; // ...when the model left them this light (mailchimp's yellow at 0.6 was approved)
   const ACCENT_MIN_C = 0.09; // muted decorative tints (joshwcomeau clouds/footer, C ~0.07) are not accents
-  const MAPPING_REV = 21; // 21: light accent bars too get dark enough for their white text (electrica.ro); 20: near-white boxes are dark, never a middle gray (7-zip.org); 19: a colored bar with white text gets dark enough for the text to stay white; 18: see-through neutral boxes are dark, never a middle gray (4.128); 17: a neutral near-black bg covering a viewport sets the page shade (4.107); 16: bright saturated bars take a deep shade (4.108); 15: text/link/border rows weighted by area capped at 0.01 (4.86); 14: page takes the site's own tinted near-black (4.70); 13: site tint on neutral dark surfaces (4.52); 12: accent surfaces drop at most 0.2 L (4.50); 11: page canvas capped at target + 0.02 (4.45); 10: smaller layout separation step (4.33); 2: page canvas surface + layout separation (4.9); 3: big-surface prior (5.1f); 4: rows read with transitions frozen (4.20); 5: dark bgs kept (4.22); 6: accent surfaces darker (4.24); 7: gray borders (4.25); 8: border cap dropped (eval: border ΔE 17.0 -> 22.0), muted tints not accents (4.23); 9: page surfaces target L 0.21 (Q7)
+  const MAPPING_REV = 22; // 22: neutral dark text gets no color of its own (ziare.com's pink titles); 21: light accent bars too get dark enough for their white text (electrica.ro); 20: near-white boxes are dark, never a middle gray (7-zip.org); 19: a colored bar with white text gets dark enough for the text to stay white; 18: see-through neutral boxes are dark, never a middle gray (4.128); 17: a neutral near-black bg covering a viewport sets the page shade (4.107); 16: bright saturated bars take a deep shade (4.108); 15: text/link/border rows weighted by area capped at 0.01 (4.86); 14: page takes the site's own tinted near-black (4.70); 13: site tint on neutral dark surfaces (4.52); 12: accent surfaces drop at most 0.2 L (4.50); 11: page canvas capped at target + 0.02 (4.45); 10: smaller layout separation step (4.33); 2: page canvas surface + layout separation (4.9); 3: big-surface prior (5.1f); 4: rows read with transitions frozen (4.20); 5: dark bgs kept (4.22); 6: accent surfaces darker (4.24); 7: gray borders (4.25); 8: border cap dropped (eval: border ΔE 17.0 -> 22.0), muted tints not accents (4.23); 9: page surfaces target L 0.21 (Q7)
   const mappingVersion = (model) => model.version + '/m' + MAPPING_REV;
 
   /** Predict dark colors for all rows and reduce them to one rgb per (prop, light color). */
@@ -210,6 +210,17 @@
     }
     for (const k of dark) white.delete(k);
     return white;
+  }
+
+  // Neutral dark text stays about neutral: in 155 real dark themes the median site gives it chroma 0.001 and 9 of 10 stay
+  // under 0.015; the model's average made ziare.com's #222 titles pink (0.051).
+  const CALM = { lightC: 0.008, maxL: 0.6, maxC: 0.015 };
+
+  /** Pure: [a, b] of a predicted text color, with less chroma when the light color is a neutral dark gray. */
+  function calmGray(key, light, lightC, a, b) {
+    const C = Math.hypot(a, b);
+    if (!/^(text|link)\|/.test(key) || lightC > CALM.lightC || light[0] > CALM.maxL || C <= CALM.maxC) return [a, b];
+    return [a * CALM.maxC / C, b * CALM.maxC / C];
   }
 
   function buildMapping(model, rows, opts = {}) {
@@ -313,7 +324,7 @@
         }
         mapping[k] = oklchClamp(L, lc, Math.atan2(ll[2], ll[1]));
       } else {
-        mapping[k] = M.oklabToRgb([L, a, b]);
+        mapping[k] = M.oklabToRgb([L, ...calmGray(k, ll, lc, a, b)]);
       }
     }
     if (opts.separate !== false) separateSurfaces(mapping, rows);
@@ -730,7 +741,7 @@
     };
   }
 
-  const api = { BODY_CONTRAST, textTarget, isAccentText, darkenAccentText, accentTarget, parseColor, collectRows, buildMapping, whiteTextBars, mappingVersion, pageCanvasRow, separateSurfaces, siteTint, siteNearBlack, siteNearBlackBg, movedColors, mapFnFromMapping, withTweaks, oklchClamp, ensureContrast };
+  const api = { BODY_CONTRAST, calmGray, textTarget, isAccentText, darkenAccentText, accentTarget, parseColor, collectRows, buildMapping, whiteTextBars, mappingVersion, pageCanvasRow, separateSurfaces, siteTint, siteNearBlack, siteNearBlackBg, movedColors, mapFnFromMapping, withTweaks, oklchClamp, ensureContrast };
   if (inNode) module.exports = api;
   else root.DPTheme = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -177,3 +177,8 @@ test('sheetColorSelectors: lists of pseudo-elements stay valid selectors (Tailwi
   const sheet = { cssRules: [rule('*, ::before, ::after, ::backdrop', '--tw-ring-color'), rule('.a > ::before, .b', 'color'), rule('::before, ::after', 'border')] };
   assert.deepStrictEqual(A.sheetColorSelectors(sheet), ['*, *, *, *', '.a > *, .b', '*, *']);
 });
+
+test('stillLoading: the rules of a <style> with an @import cannot be read until the file is there (startupcafe.ro, 4.49)', () => {
+  assert.strictEqual(A.stillLoading({ sheet: { get cssRules() { throw new Error('InvalidAccessError'); } } }), true);
+  assert.strictEqual(A.stillLoading({ sheet: { cssRules: [] } }), false);
+});
