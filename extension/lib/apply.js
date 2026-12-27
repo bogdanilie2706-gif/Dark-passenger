@@ -1719,7 +1719,7 @@
                   writes.push(['background-image', Color.cssUrl(t.strip)]);
                   if (t.plate) writes.push(['background-position', '0px 0px']);
                 } else if (t && t.light) {
-                  bgEff = Color.parse(t.light);
+                  bgEff = Object.assign(Color.parse(t.light), { picture: true });
                 } else if (t === undefined && (plain ? mayBePlainStrip(cs, r.width, r.height) : isRoot || r.width >= TEXTURE_MIN_BOX && r.height >= TEXTURE_MIN_BOX || mayBeStrip(cs.backgroundRepeat, r.width, r.height) ||
                   (r.width >= TITLE_BAR_MIN_W && r.height >= TITLE_BAR_MIN_H && (hasOwnText(el) || r.height <= TITLE_BAR_MAX_H && !!el.textContent.trim())))) {
                   queueBgTexture(doc, el, cs, (css, c) => mapCached('bg', css, c, null).css, plain);
@@ -1792,7 +1792,10 @@
           // it can be read, the theme's color where the text had a dark ground of its own (else it waits for a photo, paleText).
           const stays = !!tc0 && readBefore && !!bgEff && st.keptOnMedia.has(el) && Color.contrast(tc0, bgEff) >= STAYS_MIN_CONTRAST;
           const offPhoto = !!tc0 && readBefore && !st.keptOnMedia.has(el) && !isPaleOn(tc0, originalParentBg(st, win, el));
-          if (!onFace && (boxless || stays || (tc0 && bgEff && bgEff.mixed) || (!offPhoto && ((tc0 && overMedia(el)) || (ownText ? onOpaqueMedia(el) : iconOnMedia(el)))))) { // text first: the photo check reads the layout (4.104)
+          // Dark text on a picture that stays: the designer's color where it can be read, not a gray at the limit (cdep.ro).
+          const own = bgEff && bgEff.picture ? Color.parse(colorCss) : null;
+          const onPicture = !!own && own.a === 1 && Color.contrast(own, bgEff) >= 4.5;
+          if (!onFace && (boxless || stays || (tc0 && bgEff && bgEff.mixed) || onPicture || (!offPhoto && ((tc0 && overMedia(el)) || (ownText ? onOpaqueMedia(el) : iconOnMedia(el)))))) { // text first: the photo check reads the layout (4.104)
             // Written out, so a remapped wrapper's color is not inherited instead.
             writes.push(['color', colorCss]);
             st.keptOnMedia.add(el);
