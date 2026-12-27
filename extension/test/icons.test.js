@@ -904,11 +904,9 @@ test('accentFloor: a small mark in an accent color is darkened by the limit at m
   assert.strictEqual(A.accentFloor({ r: 240, g: 240, b: 240, a: 1 }, { r: 20, g: 20, b: 20, a: 1 }), null);
 });
 
-test('isNamedLogo: a tall sidebar logo only when its class or alt says so (4.49, Sphinx docs)', () => {
-  assert.strictEqual(A.isNamedLogo('_static/requests-sidebar.png', 'Requests logo', 'logo', 200, 256), true);
-  assert.strictEqual(A.isNamedLogo('_static/logo.png', '', '', 200, 256), false);
-  assert.strictEqual(A.isNamedLogo('a.png', 'Logo', '', 400, 300), false);
-  assert.strictEqual(A.isNamedLogo('a.png', 'catalogo', '', 200, 256), false);
+test('isNamedLogo: a tall picture is no small logo, whatever it is called (4.49, calibre)', () => {
+  assert.strictEqual(A.isNamedLogo('favicon.png', 'Publisher Logo', '', 170, 170), false);
+  assert.strictEqual(A.isNamedLogo('logo.png', '', '', 131, 75), true);
 });
 
 test('letteringMask: flat black letters on see-through paper; not outlines around colors or a shaded cut-out (4.49, Flask)', () => {

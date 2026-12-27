@@ -5657,9 +5657,7 @@
 
   /** Pure (4.94): a picture that says it is a logo (src, alt or class) up to 400x160 (ietf.org's 131x75 mark). */
   function isNamedLogo(src, alt, cls, w, h, link) {
-    if (!(w > 0 && h > 0 && h <= 320)) return false;
-    // A tall one in a sidebar, called a logo by the page itself (Sphinx docs: python-requests.org, 200x256).
-    if (h > 160) return w <= 260 && [alt, cls].some((t) => /(^|[\s_-])logo($|[\s_-])/i.test(t || ''));
+    if (!(w > 0 && h > 0 && h <= 160)) return false;
     // A home link that says so holds nothing but the logo: wider ones too (lunduniversity.lu.se, 530x109).
     return (w <= 400 && (/logo/i.test([src, alt, cls].filter(Boolean).join(' ')) || HOME_LINK.test(link || ''))) || (w <= 640 && w >= 2 * h && /logo/i.test(link || ''));
   }
