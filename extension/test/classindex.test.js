@@ -295,3 +295,11 @@ test('isMotionFilter: a blur, or none beside an animation, moves; other filters 
   assert.strictEqual(is({ filter: 'var(--f)' }), false);
   assert.strictEqual(is({ filter: 'invert(1)' }), false);
 });
+
+test('pseudoBoxIndex, colorClassIndex: a print block says nothing about the screen (tuiasi.ro, 4.104)', () => {
+  const r = (selectorText, content) => ({ selectorText, style: { length: 1, 0: 'content', content } });
+  const media = (mediaText, ...cssRules) => ({ media: { mediaText }, cssRules });
+  const idx = A.pseudoBoxIndex([{ cssRules: [media('print', r('a[href^="http"]::after', '" (" attr(href) ")"')), media('screen, print', r('.ext::after', '"x"'))] }]);
+  assert.deepStrictEqual([...idx.keys.keys()].sort(), ['c:ext', 't:q']);
+  assert.deepStrictEqual([...A.colorClassIndex([{ cssRules: [media('print', rule('.paper', 'color')), media('screen', rule('.menu', 'color'))] }]).color.keys()], ['menu']);
+});

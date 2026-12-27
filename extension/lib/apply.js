@@ -1321,7 +1321,9 @@
       let data = mediaAlpha.get(m);
       if (data === undefined) {
         data = null;
-        try {
+        // A JPEG is opaque without looking: drawing a big one decodes it on the page's thread, 25-75 ms each (tuiasi.ro, 4.104).
+        if (m.complete && m.naturalWidth > 0 && isJpegUrl(m.currentSrc || m.src)) data = 'opaque';
+        else try {
           if (m.complete && m.naturalWidth > 0) {
             const c = doc.createElement('canvas');
             c.width = 32;
@@ -1331,7 +1333,6 @@
             data = x.getImageData(0, 0, 32, 32).data;
           }
         } catch (e) { data = null; } // cross-origin: unknown, so not kept
-        if (!data && m.complete && m.naturalWidth > 0 && isJpegUrl(m.currentSrc || m.src)) data = 'opaque';
         mediaAlpha.set(m, data);
       }
       if (!data && !(m.complete && m.naturalWidth > 0)) readWhenLoaded(doc, st, m, el);
@@ -2870,6 +2871,8 @@
             }
           }
           if (r.cssRules && r.cssRules.length && !walk(r.cssRules, sel)) return false;
+        } else if (r.media && isPrintOnly(r.media.mediaText)) {
+          continue; // changes nothing on a screen
         } else if (r.cssRules && !walk(r.cssRules, outer)) {
           return false; // @media / @supports / @layer / @container: walk inside
         }
@@ -2988,6 +2991,8 @@
             }
           }
           if (r.cssRules && r.cssRules.length && !walk(r.cssRules, selText)) return false;
+        } else if (r.media && isPrintOnly(r.media.mediaText)) {
+          continue; // `a[href]::after` writes the addresses out on paper: every link was read twice more (tuiasi.ro, 4.104)
         } else if (r.cssRules && !walk(r.cssRules, outer)) {
           return false;
         }
@@ -5166,9 +5171,9 @@
   }
 
   // On a dark page the darkening blend modes act like their lightening twins did on the light page.
-  /** A JPEG has no transparency, so a picture of another host needs no pixel read to be opaque (samsung.com's hero, 4.136). Unit-tested. */
+  /** A JPEG has no transparency, so a picture of another host needs no pixel read to be opaque (samsung.com's hero, 4.136). `x.jpg.webp` is one converted by the server. Unit-tested. */
   function isJpegUrl(url) {
-    return /^[^?#]*\.jpe?g(?=$|[?#])/i.test(url || '') || /[?&](fmt|fm|format)=jpe?g\b/i.test(url || '');
+    return /^[^?#]*\.jpe?g(\.(webp|avif))?(?=$|[?#])/i.test(url || '') || /[?&](fmt|fm|format)=jpe?g\b/i.test(url || '');
   }
 
   /** A big text-free tint laid over a photo (biblacad.ro's multiply overlay on its hero): its blend darkens
@@ -8071,6 +8076,9 @@
         } else if (done && done !== 'pending' && !el.style.getPropertyValue('background-image').includes('data:')) writeBgLogo(el, done);
         continue;
       }
+      // In a closed menu: nothing to draw yet, and its style costs the most to read (tuiasi.ro's 300 menu links, four
+      // times, 4.104). The pass that reads the menu when it opens brings its icons here.
+      if (!only && !el.getClientRects().length) continue;
       if (left-- <= 0) continue;
       const cs = win.getComputedStyle(el);
       const url = bgLogoUrl(cs);
