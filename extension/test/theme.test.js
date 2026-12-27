@@ -405,6 +405,12 @@ test('buildMapping: a near-white box on a silver one ends dark, not middle gray 
   const L = (opts) => M.rgbToOklab(T.buildMapping(model, rows, opts).mapping['bg|255,248,248,1'])[0];
   assert.ok(L({}) <= 0.39, `with the cap: ${L({})}`);
   assert.ok(L({ paper: false }) > 0.39, `without it: ${L({ paper: false })}`);
+  const red = [150, 30, 50, 1]; // white shop boxes on a red page (elefant.ro)
+  const shop = [
+    { prop: 'bg', light: red, ctx: ctx({ areaFrac: 1, depth: 0, tag: 'body' }) },
+    { prop: 'bg', light: [255, 255, 255, 1], ctx: ctx({ areaFrac: 0.05, depth: 5, tag: 'div', hasText: true, parentBgLight: red }) },
+  ];
+  assert.ok(M.rgbToOklab(T.buildMapping(model, shop, {}).mapping['bg|255,255,255,1'])[0] <= 0.39);
 });
 
 test('whiteTextBars: bars whose text is all white, links included (sport.ro)', () => {
@@ -414,4 +420,6 @@ test('whiteTextBars: bars whose text is all white, links included (sport.ro)', (
   const s = T.whiteTextBars([row('link', [255, 255, 255, 1], green), row('text', [255, 255, 255, 1], orange), row('text', [20, 20, 20, 1], orange)]);
   assert.strictEqual(s.size, 1);
   assert.ok([...s][0].includes('38'));
+  const sheer = T.whiteTextBars([{ prop: 'link', light: [255, 255, 255, 1], ctx: { bgLight: [255, 255, 255, 1], face: [31, 189, 235, 0.9] } }]);
+  assert.strictEqual([...sheer].join(), 'bg|31,189,235,0.9'); // adevarul.ro's bar at 90%
 });

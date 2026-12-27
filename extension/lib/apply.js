@@ -1534,6 +1534,14 @@
               const face = sheerControlLine(bg, bgEff);
               if (face) m = { same: false, css: Color.toCss(face) };
             }
+            // White glass on a panel that is dark on the light page too stays: "darkened", it is not to be seen
+            // (the off switches of iubenda's black consent bar on frf.ro).
+            // A small slanted or cut-out sign (the slashes in its header) may be stronger.
+            const cut = bg.a > 0 && Math.min(parseFloat(cs.width), parseFloat(cs.height)) <= 12 && (isSlanted(cs.transform) || (!!cs.clipPath && cs.clipPath !== 'none'));
+            if (!iconBar && el !== html && el !== body && isSheerLight(bg, bgEff, cut ? 1 : 0.3) && onDarkGround(st, win, el)) {
+              m = { same: true, css: bgCss };
+              if (cut) iconBar = true;
+            }
             // Falling snow (nemira.ro in December): dark flakes showed on the pictures, 4.200.
             if (!iconBar && el !== html && el !== body && !el.firstElementChild && isFlake(cs, bg) && !(el.textContent || '').trim()) {
               iconBar = true;
@@ -1606,7 +1614,12 @@
               writes.push(['background-color', h && h.a === 0 && !st.canvasClear ? 'transparent' : m.css]);
             }
             const mp = Color.parse(m.css);
-            if (mp && mp.a > 0.5 && !iconBar) bgEff = mp;
+            // A nearly solid color is seen mixed with its ground: on adevarul.ro's bar at 90% white passes, on the color alone black won.
+            // So is a weak one: the gray at 20% behind g4media.ro's comments left their dates at 4.3:1.
+            if (mp && mp.a > 0 && !iconBar) {
+              if (bgEff && mp.a < 1 && (mp.a >= 0.85 || mp.a <= 0.5)) bgEff = Object.assign({}, bgEff, blendStack(bgEff, mp, 'normal'));
+              else if (mp.a > 0.5) bgEff = mp;
+            }
           }
           if (faceOf) {
             // The label stands on that box: same color for the text check and for the box itself.
@@ -1783,7 +1796,9 @@
               // Inherited and the parent already shows this very color: no write (4.104).
               if (pEl && inherits && st.shownColor.get(pEl) === m.css && colorOnlyInherited(cIdx, el)) return;
             }
-            if (!m.same) writes.push([prop, m.css]);
+            // "Same as on the light page" still has to be written where the parent's new color would come down
+            // (black on digisport.ro's orange notice came out light gray).
+            if (!m.same || (prop === 'color' && inherits && st.shownColor.has(pEl) && st.shownColor.get(pEl) !== m.css)) writes.push([prop, m.css]);
           };
           // Light text over a big photo/video (IKEA's white headline on a sofa photo): the media
           // stays as it is, so the designer's color still fits it; mapping it would only dim it.
@@ -1999,8 +2014,12 @@
             const pimg = ps.backgroundImage;
             if (pimg && pimg.includes('gradient(')) {
               // e.g. white fade overlays: ::after { background: linear-gradient(transparent, #fff) }
+              // A shine in shades of the box's own accent color follows that color: its stops alone came out as dark blots
+              // on the blue disc of electrica.ro.
+              const own = bg && bg.a >= 0.99 && Color.rgbToOklch(bg).c >= BTN_MIN_C && evenGradientAnchor(pimg, bg, true) ? Color.parse(mapCached('bg', bgCss, bg, null).css) : null;
               const mapped = Color.replaceColors(pimg, (css) => {
                 const c = Color.parse(css);
+                if (own && c) return Color.toCss(Object.assign(shiftLike(own, bg, c), { a: c.a }));
                 return c ? mapCached('bg', css, c, null).css : css;
               });
               if (mapped !== pimg) decls.push(['background-image', mapped]);
@@ -2012,7 +2031,8 @@
               const light = inline && !unflip && !followsCheckbox(el) &&
                 inlineIcons(pimg, ps, { w: parseFloat(ps.width), h: parseFloat(ps.height), logo: isLogoNamed(el) }, pctx, (css, c) => mapCached('text', css, c, pctx).css);
               if (light) decls.push(['background-image', light]);
-              const copy = !inline && pseudoPicture(doc, st, el, ps);
+              // A dark picture the site itself turns light (digisport.ro's slider arrow, invert(1)): a light copy would come out black.
+              const copy = !inline && !turnedLight(ps.filter) && !turnedLight(cs.filter) && pseudoPicture(doc, st, el, ps);
               if (copy) {
                 decls.push(['background-image', Color.cssUrl(copy.url)]);
                 if (copy.crop) decls.push(['background-size', copy.crop], ['background-position', '0px 0px']);
@@ -2026,12 +2046,19 @@
                 (css, c) => mapCached('text', css, c, pctx).css);
               if (light) decls.push(['content', light]);
             }
+            // Light lines on a ground that was dark already are drawn to be seen (the pause bars and slashes of frf.ro).
+            let onDark = null;
+            const drawnLight = (c) => {
+              if (!(Color.rgbToOklch(c).l >= 0.8) || !pctx || Color.luminance(pctx) >= DARK_GROUND_LUM) return false;
+              if (onDark === null) onDark = bg && bg.a >= 0.9 ? Color.rgbToOklch(bg).l < 0.45 : onDarkGround(st, win, el);
+              return onDark;
+            };
             const pcolCss = ps.color === cs.color ? colorCss : ps.color;
             const pcol = Color.parse(pcolCss);
             if (pcol && pcol.a > 0) {
               // An empty pseudo (content "") shows no text: its color only paints currentColor
               // borders/shadows (duolingo button's 3D edge), so it is a decoration, not text (4.36).
-              const m = content === '""' ? mapCached('border', pcolCss, pcol, null) : mapCached('text', pcolCss, pcol, pctx);
+              const m = content === '""' && !drawnLight(pcol) ? mapCached('border', pcolCss, pcol, null) : mapCached('text', pcolCss, pcol, pctx);
               if (!m.same) decls.push(['color', m.css]);
             }
             if (ps.borderWidth !== '0px') for (const side of SIDES) {
@@ -2041,7 +2068,7 @@
               if (!c || c.a === 0) continue;
               // An arrow drawn with borders (0x0 box, the other sides see-through) is a glyph (vatican.va, 4.146).
               const arrow = isCssTriangle(ps) || isCssCorner(ps);
-              const m = arrow ? mapCached('text', css, c, pctx) : mapCached('border', css, c, null);
+              const m = arrow || drawnLight(c) ? mapCached('text', css, c, pctx) : mapCached('border', css, c, null);
               if (!m.same) decls.push([`border-${side}-color`, m.css]);
             }
             if (decls.length || hasPseudoId(el)) pseudoJobs.push([el, pseudo, decls]);
@@ -4018,11 +4045,11 @@
     }
   }
 
-  /** Pure: true when every stop of `img` is opaque and within contrast 1.3 of `own` (one surface). */
-  function evenGradientAnchor(img, own) {
+  /** Pure: true when every stop of `img` is opaque (or `fades`) and within contrast 1.3 of `own` (one surface). */
+  function evenGradientAnchor(img, own, fades) {
     const stops = Color.extractColors(img).map((x) => Color.parse(x.css));
     if (!stops.length) return false;
-    return stops.every((c) => c && c.a > 0.5 && Color.contrast(c, own) <= GRADIENT_SAME_CONTRAST);
+    return stops.every((c) => c && (fades || c.a > 0.5) && Color.contrast(c, own) <= (fades ? SHINE_CONTRAST : GRADIENT_SAME_CONTRAST));
   }
 
   const VEIL_LIGHT_L = 0.8;
@@ -4150,6 +4177,10 @@
   function isFullInvert(filter) {
     return /^invert\((1|100%)\)$/.test(String(filter || '').trim());
   }
+  /** Pure: a filter that shows a dark picture light: invert(1), or the "make it white" pair. */
+  function turnedLight(filter) {
+    return isFullInvert(filter) || /^brightness\(0%?\) invert\((1|100%)\)$/.test(String(filter || '').trim());
+  }
   /** The box the site inverts as a whole around this dark box (or the box itself), or null. Photos in it, or a second filter, keep it. */
   function invertedBox(el, win, seen) {
     for (let e = el, i = 0; e && i < FLIP_LEVELS; e = e.parentElement, i++) {
@@ -4240,6 +4271,7 @@
   // Task 4.19: inline text highlights (inline code chips, <mark>, tags) stay subtle on a dark page:
   // slightly lighter than what is around them, never a bright patch. Designers' dark themes put
   // such chips ~0.05-0.10 OKLab L above the page (scikit-learn: 0.21 -> 0.30).
+  const SHINE_CONTRAST = 1.5; // the same for a shine over an accent color
   const GRADIENT_SAME_CONTRAST = 1.3; // light stops this close to the bg color follow its mapping
   const GRADIENT_EVEN_CONTRAST = 1.6; // light stops this close: one surface
   const GRADIENT_DARK_LUM = 0.18;
@@ -4342,6 +4374,17 @@
     if (!ground || Color.luminance(ground) >= DARK_GROUND_LUM) return null;
     const o = Color.rgbToOklch(line);
     return o.l < 0.4 && o.c < 0.05 ? { r: 235, g: 235, b: 235, a: line.a } : null;
+  }
+  /** Pure: a computed transform that turns or skews the box (a slash made of a 1px box). */
+  function isSlanted(transform) {
+    const m = /^matrix\(([^)]+)\)$/.exec(transform || '');
+    if (!m) return false;
+    const v = m[1].split(',').map(Number);
+    return Math.abs(v[1]) > 0.1 || Math.abs(v[2]) > 0.1;
+  }
+  /** Pure: white glass, a weak see-through light color, over a ground that is dark now. */
+  function isSheerLight(c, ground, maxAlpha = 0.3) {
+    return !!ground && Color.luminance(ground) < DARK_GROUND_LUM && c.a > 0 && c.a <= maxAlpha && Color.rgbToOklch(c).l >= 0.9 && Color.rgbToOklch(c).c <= 0.03;
   }
   const TRACK_MIN_CONTRAST = 1.5;
   /** Pure: a lighter color for the track of a switch that does not show on its dark ground (leifheit.com: black on white), or null. */
@@ -7674,7 +7717,7 @@
   }
 
   const api = {
-    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addedStyles, isSwitchKnob, isCssCorner, tickedParts, switchTrack, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isLightTextGradient, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, isDarkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };

@@ -78,6 +78,9 @@ test('evenGradientAnchor/shiftLike: subtle light gradients follow the bg color (
   assert.strictEqual(A.evenGradientAnchor('linear-gradient(rgb(255, 223, 118) 10%, rgb(255, 211, 67) 90%)', own), true);
   assert.strictEqual(A.evenGradientAnchor('linear-gradient(rgb(21, 104, 140), rgb(255, 234, 217))', own), false);
   assert.strictEqual(A.evenGradientAnchor('linear-gradient(rgba(255, 211, 67, 0), rgb(255, 211, 67))', own), false);
+  const disc = { r: 94, g: 193, b: 238, a: 1 }; // electrica.ro: a shine that fades out over the blue disc
+  assert.strictEqual(A.evenGradientAnchor('radial-gradient(rgb(94, 231, 255) 0%, rgba(94, 193, 238, 0.25) 75%, rgba(94, 193, 238, 0) 100%)', disc, true), true);
+  assert.strictEqual(A.evenGradientAnchor('linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.6))', disc, true), false);
   const out = A.shiftLike({ r: 192, g: 154, b: 0, a: 1 }, own, { r: 255, g: 223, b: 118, a: 1 });
   assert.ok(Math.abs(out.r - 192) + Math.abs(out.g - 154) < 20, JSON.stringify(out));
 });

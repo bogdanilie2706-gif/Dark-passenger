@@ -48,12 +48,15 @@
     const fallback = [255, 255, 255, 1];
     let count = 0; // elements collected (the collector caps elements, not rows)
 
-    function visit(el, depth, parentBg, inSvg) {
+    // The box a text is seen on, see-through ones too (adevarul.ro's bar at 90%); the model's own features stay as trained.
+    const face = (c) => { const p = parseColor(c); return !!p && p[3] >= 0.5; };
+    function visit(el, depth, parentBg, inSvg, parentFace) {
       if (count >= max) return;
       const cs = win.getComputedStyle(el);
       if (cs.display === 'none') return;
       const myBg = cs.backgroundColor;
       const effBg = opaque(myBg) ? myBg : parentBg;
+      const seenBg = effBg === myBg || face(myBg) ? myBg : parentFace;
       const tag = el.tagName.toLowerCase();
       const isSvgInner = inSvg && tag !== 'svg';
       if (!isSvgInner && cs.visibility !== 'hidden') {
@@ -68,6 +71,7 @@
           const ctx = {
             bgLight: parseColor(effBg) || fallback,
             parentBgLight: parseColor(parentBg) || fallback,
+            face: parseColor(seenBg) || fallback,
             areaFrac: r3((Math.round(r.width) * Math.round(r.height)) / (vw * vh)),
             depth,
             tag,
@@ -93,10 +97,10 @@
       }
       for (const c of el.children) {
         if (SKIP.has(c.tagName)) continue;
-        visit(c, depth + 1, effBg, inSvg || c.tagName.toLowerCase() === 'svg');
+        visit(c, depth + 1, effBg, inSvg || c.tagName.toLowerCase() === 'svg', seenBg);
       }
     }
-    visit(body, 0, base, false);
+    visit(body, 0, base, false, base);
     return rows;
   }
 
@@ -150,10 +154,11 @@
   // 'Documentation' band, light L 0.71: the model put it at 0.40 and the bar step at the floor 0.32;
   // Django's own dark theme keeps it at 0.53, Dark Reader at 0.57).
   const ACCENT_MAX_DROP = 0.2;
+  const WHITE_BAR_EXTRA = 0.06; // ...but a light blue one may go this much further when white text needs it (electrica.ro's title turned black)
   const BRIGHT_BAR_L = 0.45; // bright saturated bars above ACCENT_MAX_L end here (4.108)
   const BRIGHT_BAR_TRIGGER = 0.65; // ...when the model left them this light (mailchimp's yellow at 0.6 was approved)
   const ACCENT_MIN_C = 0.09; // muted decorative tints (joshwcomeau clouds/footer, C ~0.07) are not accents
-  const MAPPING_REV = 20; // 20: near-white boxes are dark, never a middle gray (7-zip.org); 19: a colored bar with white text gets dark enough for the text to stay white; 18: see-through neutral boxes are dark, never a middle gray (4.128); 17: a neutral near-black bg covering a viewport sets the page shade (4.107); 16: bright saturated bars take a deep shade (4.108); 15: text/link/border rows weighted by area capped at 0.01 (4.86); 14: page takes the site's own tinted near-black (4.70); 13: site tint on neutral dark surfaces (4.52); 12: accent surfaces drop at most 0.2 L (4.50); 11: page canvas capped at target + 0.02 (4.45); 10: smaller layout separation step (4.33); 2: page canvas surface + layout separation (4.9); 3: big-surface prior (5.1f); 4: rows read with transitions frozen (4.20); 5: dark bgs kept (4.22); 6: accent surfaces darker (4.24); 7: gray borders (4.25); 8: border cap dropped (eval: border ΔE 17.0 -> 22.0), muted tints not accents (4.23); 9: page surfaces target L 0.21 (Q7)
+  const MAPPING_REV = 21; // 21: light accent bars too get dark enough for their white text (electrica.ro); 20: near-white boxes are dark, never a middle gray (7-zip.org); 19: a colored bar with white text gets dark enough for the text to stay white; 18: see-through neutral boxes are dark, never a middle gray (4.128); 17: a neutral near-black bg covering a viewport sets the page shade (4.107); 16: bright saturated bars take a deep shade (4.108); 15: text/link/border rows weighted by area capped at 0.01 (4.86); 14: page takes the site's own tinted near-black (4.70); 13: site tint on neutral dark surfaces (4.52); 12: accent surfaces drop at most 0.2 L (4.50); 11: page canvas capped at target + 0.02 (4.45); 10: smaller layout separation step (4.33); 2: page canvas surface + layout separation (4.9); 3: big-surface prior (5.1f); 4: rows read with transitions frozen (4.20); 5: dark bgs kept (4.22); 6: accent surfaces darker (4.24); 7: gray borders (4.25); 8: border cap dropped (eval: border ΔE 17.0 -> 22.0), muted tints not accents (4.23); 9: page surfaces target L 0.21 (Q7)
   const mappingVersion = (model) => model.version + '/m' + MAPPING_REV;
 
   /** Predict dark colors for all rows and reduce them to one rgb per (prop, light color). */
@@ -191,7 +196,7 @@
    */
   // Near-white boxes on a gray one are never mid gray: the model wavers there between designers who keep them white and those who
   // turn them dark, and its average (L 0.55-0.65) was a gray slab with dark links on 7-zip.org's news boxes.
-  const PAPER = { lightMin: 0.93, maxC: 0.02, groundMin: 0.6, groundMax: 0.88, maxL: 0.38 };
+  const PAPER = { lightMin: 0.93, maxC: 0.02, groundMin: 0.6, groundMax: 0.88, colorMin: 0.4, maxL: 0.38 }; // colorMin: on a colored ground (elefant.ro's red page)
 
   function whiteTextBars(rows) {
     const white = new Set();
@@ -199,7 +204,7 @@
     for (const r of rows) {
       if ((r.prop !== 'text' && r.prop !== 'link') || !r.ctx || !r.ctx.bgLight) continue;
       const o = M.rgbToOklab(r.light);
-      const k = keyOf('bg', r.ctx.bgLight);
+      const k = keyOf('bg', r.ctx.face || r.ctx.bgLight);
       if (o[0] >= 0.95 && Math.hypot(o[1], o[2]) < 0.03) white.add(k);
       else if (o[0] < 0.6) dark.add(k);
     }
@@ -248,11 +253,12 @@
     const canvasKey = canvas ? keyOf('bg', canvas.light) : null;
     const big = opts.big === undefined ? BIG : opts.big;
     const whiteBars = whiteTextBars(rows);
-    const onGray = new Set(); // boxes whose ground is a neutral gray
+    const onGray = new Set(); // boxes whose ground is a neutral gray or a color
     for (const r of rows) {
       if (r.prop !== 'bg' || !r.ctx || !r.ctx.parentBgLight) continue;
       const o = M.rgbToOklab(r.ctx.parentBgLight);
-      if (o[0] >= PAPER.groundMin && o[0] <= PAPER.groundMax && Math.hypot(o[1], o[2]) <= PAPER.maxC) onGray.add(keyOf('bg', r.light));
+      const c = Math.hypot(o[1], o[2]);
+      if (c <= PAPER.maxC ? o[0] >= PAPER.groundMin && o[0] <= PAPER.groundMax : o[0] >= PAPER.colorMin) onGray.add(keyOf('bg', r.light));
     }
     const mapping = {};
     for (const [k, e] of acc) {
@@ -294,7 +300,7 @@
           L = Math.max(La, ll[0] - ACCENT_MAX_DROP);
           if (area >= ACCENT_BAR_AREA && whiteBars.has(k)) {
             const h = Math.atan2(ll[2], ll[1]);
-            for (let l = L; l >= ll[0] - ACCENT_MAX_DROP - 1e-9; l -= 0.01) {
+            for (let l = L; l >= ll[0] - ACCENT_MAX_DROP - WHITE_BAR_EXTRA - 1e-9; l -= 0.01) {
               if (M.contrast(oklchClamp(l, lc, h), [245, 247, 250]) >= MIN_CONTRAST + 0.1) { L = l; break; }
             }
           }

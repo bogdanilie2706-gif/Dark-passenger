@@ -384,6 +384,13 @@ test('isCssTriangle: an arrow drawn with borders is a glyph, a framed box is not
   assert.strictEqual(isCssTriangle(box('0px', [1, 1, 1, 1], [black, clear, clear, clear])), false);
 });
 
+test('turnedLight: filters that show a dark picture light (digisport.ro)', () => {
+  const { turnedLight } = require('../lib/apply.js');
+  assert.strictEqual(turnedLight('invert(1)'), true);
+  assert.strictEqual(turnedLight('brightness(0) invert(1)'), true);
+  assert.strictEqual(turnedLight('brightness(0)'), false);
+  assert.strictEqual(turnedLight('none'), false);
+});
 test('isFullInvert: only a filter that is one full invert (4.143, inkscape.org)', () => {
   const { isFullInvert } = require('../lib/apply.js');
   assert.strictEqual(isFullInvert('invert(1)'), true);
@@ -657,6 +664,20 @@ test('isCssCorner: a tick or chevron of two borders on a small turned box', () =
   assert.strictEqual(A.isCssCorner(cs('auto', turned, 0, 3, 3, 0)), false);
 });
 
+test('isSlanted: a skewed or turned box, not a moved or scaled one', () => {
+  assert.strictEqual(A.isSlanted('matrix(1, 0, -0.32492, 1, 0, 0)'), true);
+  assert.strictEqual(A.isSlanted('matrix(0.7, 0.7, -0.7, 0.7, 0, 0)'), true);
+  assert.strictEqual(A.isSlanted('matrix(1, 0, 0, 1, 12, 4)'), false);
+  assert.strictEqual(A.isSlanted('none'), false);
+});
+test('isSheerLight: white glass over a dark ground (the off switches of frf.ro)', () => {
+  const black = { r: 0, g: 0, b: 0, a: 1 };
+  assert.strictEqual(A.isSheerLight({ r: 255, g: 255, b: 255, a: 0.2 }, black), true);
+  assert.strictEqual(A.isSheerLight({ r: 255, g: 255, b: 255, a: 0.6 }, black), false);
+  assert.strictEqual(A.isSheerLight({ r: 0, g: 0, b: 0, a: 0.2 }, black), false);
+  assert.strictEqual(A.isSheerLight({ r: 255, g: 255, b: 255, a: 0.2 }, { r: 250, g: 250, b: 250, a: 1 }), false);
+  assert.strictEqual(A.isSheerLight({ r: 255, g: 255, b: 255, a: 0.2 }, null), false);
+});
 test('sheerControlLine: the see-through black outline of an unticked box turns light on dark (staedtler.com)', () => {
   const dark = { r: 21, g: 22, b: 27, a: 1 };
   const line = { r: 0, g: 0, b: 0, a: 0.4 };
