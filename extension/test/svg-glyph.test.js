@@ -239,3 +239,17 @@ test('glyphOnSvgShape: a disc drawn as a path under an arrow drawn as a line sta
   assert.strictEqual(keeps('M22.5 0A22.5 22.5 0 1 1 0 22.5 22.5 22.5 0 0 1 22.5 0'), true);
   assert.notStrictEqual(keeps('M22.5 0L45 22 22 45 0 22z'), true); // not a disc
 });
+
+test('glyphOnSvgShape: a sign in a drawing inside the drawing is judged with its disc (tomshardware.com\'s X)', () => {
+  const outer = { getAttribute: () => '0 0 375 375', getBoundingClientRect: () => R(0, 0, 24, 24) };
+  const inner = { ownerSVGElement: outer, getAttribute: () => '0 0 24 24', getBoundingClientRect: () => R(6, 6, 12, 12) };
+  const node = (fill, svg, box) => ({ localName: 'path', fill, ownerSVGElement: svg, closest: () => null, getAttribute: () => null, getBoundingClientRect: () => box });
+  const disc = node('rgb(0, 0, 0)', outer, R(0, 0, 24, 24));
+  const sign = node('rgb(255, 255, 255)', inner, R(7, 7, 10, 10));
+  outer.querySelectorAll = () => [disc, sign];
+  inner.querySelectorAll = () => [sign];
+  const win = { getComputedStyle: (n) => ({ fill: n.fill, stroke: 'none' }) };
+  const cache = new WeakMap();
+  assert.strictEqual(A.glyphOnSvgShape(disc, win, cache, disc.fill), false, 'the disc turns light');
+  assert.strictEqual(A.glyphOnSvgShape(sign, win, cache, sign.fill), 'paper', 'so the sign turns dark');
+});

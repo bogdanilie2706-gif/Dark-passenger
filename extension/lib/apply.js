@@ -1713,7 +1713,7 @@
               // White titles over a light page can only be read on the picture: it is their dark ground (ucv.ro's
               // slider, a photo with a blue panel, 4.199). Its pixels are still looked at below.
               if (remove && !isRoot && (!bg || bg.a === 0 ? Color.luminance(originalParentBg(st, win, el)) < DARK_GROUND_LUM || lightTextIn(el, win, st.textColor)
-                : bg.a > 0.9 && Color.luminance(bg) < DARK_GROUND_LUM && lightTextIn(el, win, st.textColor))) remove = false;
+                : bg.a > 0.9 && Color.luminance(bg) < DARK_GROUND_LUM && (lightTextIn(el, win, st.textColor) || textOnOwnBoxes(el, win, true)))) remove = false; // or with every text on a card (goodreads.com's awards)
               // 4.101: a wide picture whose text all sits on boxes of their own (inkscape.org's hero
               // slides: a caption chip and link cards) is an illustration, not a texture behind text.
               // A layer over the whole window, tiled with a see-through black picture, dims the page behind a dialog
@@ -1893,7 +1893,10 @@
               } else if (!how) {
                 const c = Color.parse(cs.fill);
                 const under = c && c.a >= 0.99 && Color.rgbToOklch(c).c >= TONE_MIN_C && bgEff ? originalParentBg(st, win, el) : null;
-                if (under && isToneOnTone(c, under)) writes.push(['fill', Color.toCss(shiftLike(bgEff, under, c))]);
+                const line = c && c.a >= 0.99 && Color.parse(cs.stroke);
+                if (line && line.a > 0.5 && Color.contrast(line, c) >= 4.5 && Color.contrast(c, originalParentBg(st, win, el)) < 1.2) {
+                  writes.push(['fill', cs.fill]); // drawn in lines, its fill is the ground (freecodecamp.org's globe became a disc)
+                } else if (under && isToneOnTone(c, under)) writes.push(['fill', Color.toCss(shiftLike(bgEff, under, c))]);
                 else addText('fill', cs.fill);
               }
             }
@@ -2081,7 +2084,9 @@
               if (!c || c.a === 0) continue;
               // An arrow drawn with borders (0x0 box, the other sides see-through) is a glyph (vatican.va, 4.146).
               const arrow = isCssTriangle(ps) || isCssCorner(ps);
-              const m = arrow || drawnLight(c) ? mapCached('text', css, c, pctx) : mapCached('border', css, c, null);
+              // One in the color of its own box is the box's tail (kaufland.ro's steps: white arrows beside dark cards).
+              const tail = arrow && bg && bg.a > 0.9 && sameColor(c, bg);
+              const m = tail ? mapCached('bg', css, c, null) : arrow || drawnLight(c) ? mapCached('text', css, c, pctx) : mapCached('border', css, c, null);
               if (!m.same) decls.push([`border-${side}-color`, m.css]);
             }
             if (decls.length || hasPseudoId(el)) pseudoJobs.push([el, pseudo, decls]);
@@ -4230,14 +4235,14 @@
   const OWN_BOX_ALPHA = 0.5;
   const OWN_BOX_MAX_TEXTS = 60;
   /** Whether every text inside el sits on a descendant with its own background (color a >= 0.5 or picture). */
-  function textOnOwnBoxes(el, win) {
+  function textOnOwnBoxes(el, win, firstOnly = false) { // firstOnly: a big page is judged by its first texts
     const doc = el.ownerDocument;
     const walker = doc.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
     const known = new Map();
     let n = 0;
     for (let t = walker.nextNode(); t; t = walker.nextNode()) {
       if (!t.nodeValue.trim()) continue;
-      if (++n > OWN_BOX_MAX_TEXTS) return false;
+      if (++n > OWN_BOX_MAX_TEXTS) return firstOnly;
       let ok = false;
       for (let p = t.parentElement; p && p !== el; p = p.parentElement) {
         if (known.has(p)) { ok = known.get(p); if (ok) break; continue; }
@@ -4561,8 +4566,9 @@
   // (those still need the text mapping to stay visible on the dark page). 'paper' = a white part of a
   // black and white drawing (4.77).
   function glyphOnSvgShape(el, win, cache, fillCss) {
-    const svg = el.ownerSVGElement;
+    let svg = el.ownerSVGElement;
     if (!svg) return false;
+    while (svg.ownerSVGElement) svg = svg.ownerSVGElement; // a drawing inside a drawing (tomshardware.com's X on its disc)
     const c = Color.parse(fillCss);
     if (!c || c.a === 0) return false;
     const L = Color.rgbToOklch(c).l;
@@ -5699,7 +5705,7 @@
    * The same for an icon that a filter paints dark (nordsee.com's pin and calendar): our copy of the rule turns the
    * lightness over and keeps the hue.
    */
-  function liftPaintedIcon(doc, img, filter) {
+  function liftPaintedIcon(doc, img, filter, inline = false) {
     const st = states.get(doc);
     const view = doc.defaultView;
     const ink = st && view && paintsDark(filter) && filterPaint(filter);
@@ -5716,7 +5722,17 @@
       }
     } else if (Color.rgbToOklch(ground).l >= 0.5 || Color.contrast(ink, ground) >= INLINE_MIN_CONTRAST) return false;
     if (overPicture(st, view, img)) return false;
-    return markFiltered(doc, img);
+    if (!inline) return markFiltered(doc, img);
+    // Its rule may be in a file we can't read: the turned filter goes on the element itself.
+    withPaused(() => {
+      markOrig(img);
+      let w = st.written.get(img);
+      if (!w) st.written.set(img, (w = new Map()));
+      img.style.setProperty('filter', `${filter} invert(1) hue-rotate(180deg)`, 'important');
+      w.set('filter', img.style.getPropertyValue('filter'));
+      st.after.set(img, img.getAttribute('style'));
+    });
+    return true;
   }
   function markFiltered(doc, img) {
     if (!doc.getElementById(GRAY_STYLE_ID)) {
@@ -7731,7 +7747,9 @@
       const done = bgLogoDone.get(el);
       if (done !== undefined) {
         // A re-theme that restored the element's own style also dropped our copy: put it back.
-        if (done && done !== 'pending' && !el.style.getPropertyValue('background-image').includes('data:')) writeBgLogo(el, done);
+        if (done && done.lift) {
+          if (!el.style.getPropertyValue('filter')) liftPaintedIcon(doc, el, done.lift, true);
+        } else if (done && done !== 'pending' && !el.style.getPropertyValue('background-image').includes('data:')) writeBgLogo(el, done);
         continue;
       }
       if (left-- <= 0) continue;
@@ -7741,6 +7759,17 @@
         const layers = bgLayerUrls(cs);
         if (layers) queueBgLayers(doc, el, layers);
         continue;
+      }
+      // A filter that paints the picture in one color says how it looks without reading it (goodreads.com's magnifier).
+      const paint = filterPaint(cs.filter);
+      if (paint && !(el.innerText || '').trim()) { // innerText: a <noscript> does not count
+        bgLogoDone.set(el, null);
+        const lift = cs.filter; // read before it is turned over
+        if (liftPaintedIcon(doc, el, lift, true)) {
+          bgLogoDone.set(el, { lift });
+          continue;
+        }
+        if (Color.rgbToOklch(paint).l >= 0.5) continue;
       }
       const r = el.getBoundingClientRect();
       // Sprite sheets: only the part the box shows is checked and recolored (a box-sized copy at 0 0).
