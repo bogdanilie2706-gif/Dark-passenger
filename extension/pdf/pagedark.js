@@ -1,6 +1,7 @@
 // Darkens one rendered PDF page (7.2, 7.39). Runs in a worker (darkworker.js), so scrolling stays
 // smooth while a page is worked on; it only needs pixels and boxes, nothing from PDF.js or the DOM.
-import './darken.js'; /* global DPPdfDark */
+import './darken.js'; /* global DPPdfDark, DPPdfScan */
+import './scan.js';
 
 const SHADING_MIN_AREA = 0.05; // of the page
 export const SHADING_DARK_L = 0.45; // mean OKLab L below this: the panel is already dark
@@ -10,6 +11,7 @@ const BAND_DARK_SHARE = 0.7; // a band holds a line of text and a logo, which ta
 const FILL_DARK_SHARE = 0.85; // a flat fill is kept when this share of it is darker than SHADING_DARK_L
 const LABEL_MIN_AREA = 0.002; // of the page: a dark label box on a vivid fill (7.46)
 const LABEL_MIN_SIDE = 12; // px
+const OCR_TEXT = 0.1; // of the page: with less recognized text on it a page-wide picture is a map or a photo (7.49)
 const LAYER_MIN = 8; // px: smaller pictures are left alone
 
 // Draws a see-through or turned picture alone, as it lies on the page, onto a canvas whose corner is at (x, y).
@@ -31,12 +33,18 @@ function flatLook(layer) {
 /**
  * Darkens the RGBA pixels `data` (w x h) in place. All boxes are [x0, y0, x1, y1] in these pixels:
  * images [{ box, order, m: matrix of the unit square, layer: { source, w, h, turned } | null }],
- * shadings, fills [box], whites [{ box, order }], text [box]. `getDeck` (async) gives the look of the
+ * shadings, fills [box], whites [{ box, order }], text [box], scan { box, ocr } when one picture is the page (7.49). `getDeck` (async) gives the look of the
  * document's dark slides; it is only asked when the page has no dark panel of its own.
  * Returns what was found, for the tests.
  */
-export async function darkenPage({ data, w, h, images, shadings, fills, whites, text: textBoxes }, getDeck) {
+export async function darkenPage({ data, w, h, images, shadings, fills, whites, text: textBoxes, scan }, getDeck) {
   const info = {};
+  const scanned = () => {
+    const found = DPPdfScan.darkenScan(data, w, h, scan.box);
+    if (found) Object.assign(info, { scan: found.paper.toFixed(2), images: found.kept.filter((p) => p.kind).length });
+    return !!found;
+  };
+  if (scan && (!scan.ocr || textBoxes.reduce((s, t) => s + (t[2] - t[0]) * (t[3] - t[1]), 0) >= OCR_TEXT * w * h) && scanned()) return info;
   // Photos stay as they are; flat graphics on white (logos, icons, diagrams) are darkened (7.11).
   const skip = [];
   let flat = 0;

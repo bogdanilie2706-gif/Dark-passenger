@@ -82,7 +82,7 @@ export function createDarkener(pdfjsLib, { isDark, onPage = () => {} }) {
       shapes.set(page, (async () => {
         const [ops, text] = await Promise.all([page.getOperatorList(), page.getTextContent().catch(() => ({ items: [] }))]);
         return {
-          images: DPPdfDark.imageDraws(ops, OPS), shadings: DPPdfDark.shadingRects(ops, OPS), fills: DPPdfDark.fillRects(ops, OPS), whites: DPPdfDark.whiteFills(ops, OPS),
+          scan: DPPdfDark.scanPicture(ops, OPS, page.view), images: DPPdfDark.imageDraws(ops, OPS), shadings: DPPdfDark.shadingRects(ops, OPS), fills: DPPdfDark.fillRects(ops, OPS), whites: DPPdfDark.whiteFills(ops, OPS),
           text: text.items.filter((it) => it.str && it.str.trim() && it.transform).map((it) => ({ width: it.width, transform: it.transform })),
         };
       })());
@@ -113,7 +113,7 @@ export function createDarkener(pdfjsLib, { isDark, onPage = () => {} }) {
     const { width: w, height: h } = canvas;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const job = {
-      data: ctx.getImageData(0, 0, w, h).data, w, h, text,
+      data: ctx.getImageData(0, 0, w, h).data, w, h, text, scan: found.scan && { box: toPx(found.scan.box), ocr: found.scan.ocr },
       images: found.images.map((d) => ({ box: toPx(d.box), order: d.order, m: Util.transform(full, d.m), layer: layerOf(page, d) })),
       shadings: found.shadings.map(toPx), fills: found.fills.map(toPx), whites: found.whites.map((f) => ({ box: toPx(f.box), order: f.order })),
     };

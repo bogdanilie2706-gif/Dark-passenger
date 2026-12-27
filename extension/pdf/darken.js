@@ -6,6 +6,7 @@
   'use strict';
 
   const PAGE_L = 0.21; // white paper -> ~#1b1b1b, like the owner's page-background choice (Q7)
+  const SCAN_AREA = 0.75; // of the page: a picture this big can be a scanned page
   const INK_L = 0.93; // black ink -> ~#e6e6e6: >= 7:1 on the page
 
   const linear = (c) => {
@@ -88,6 +89,24 @@
       v = oklabToLinear(L2, A * k, B * k);
     }
     return [Math.round(enc(v[0]) * 255), Math.round(enc(v[1]) * 255), Math.round(enc(v[2]) * 255)];
+  }
+
+  /** The same color with the OKLab lightness `f(L)`: hue kept, less chroma where sRGB ends. */
+  function withLightness(r, g, b, f) {
+    const [L, A, B] = rgbToOklab(r, g, b);
+    const L2 = f(L);
+    let lo = 0;
+    let hi = 1;
+    let v = oklabToLinear(L2, A, B);
+    if (!inGamut(v)) {
+      for (let i = 0; i < 10; i++) {
+        const mid = (lo + hi) / 2;
+        if (inGamut(oklabToLinear(L2, A * mid, B * mid))) lo = mid;
+        else hi = mid;
+      }
+      v = oklabToLinear(L2, A * lo, B * lo);
+    }
+    return v.map((c) => Math.round(enc(c) * 255));
   }
 
   const mul = (m, n) => [
@@ -216,6 +235,39 @@
       }
     }
     return rects;
+  }
+
+  /**
+   * The picture that is the whole page (a scan), or null: it covers most of `view` and nothing visible is drawn
+   * after it. Notes of the reader (annotations), one-color layers of the scanner and invisible recognized
+   * text (`ocr`) may lie on it. Returns { box, ocr }.
+   */
+  function scanPicture(opList, OPS, view) {
+    const pageArea = (view[2] - view[0]) * (view[3] - view[1]);
+    const draws = imageDraws(opList, OPS);
+    const area = (b) => Math.max(0, Math.min(b[2], view[2]) - Math.max(b[0], view[0])) * Math.max(0, Math.min(b[3], view[3]) - Math.max(b[1], view[1]));
+    const d = draws.filter((o) => area(o.box) >= SCAN_AREA * pageArea).pop();
+    if (!d) return null;
+    const { fnArray, argsArray } = opList;
+    let mode = 0;
+    const stack = [];
+    let note = false;
+    let ocr = false;
+    const isBlank = (args) => !!args && Array.isArray(args[0]) && args[0].every((g) => typeof g === 'number' || !g || g.isSpace || (typeof g.unicode === 'string' && !g.unicode.trim()));
+    for (let i = 0; i < fnArray.length; i++) {
+      const fn = fnArray[i];
+      if (fn === undefined) continue;
+      if (fn === OPS.beginAnnotation) note = true;
+      else if (fn === OPS.endAnnotation) note = false;
+      if (note) continue;
+      if (fn === OPS.save) stack.push(mode);
+      else if (fn === OPS.restore) mode = stack.length ? stack.pop() : mode;
+      else if (fn === OPS.setTextRenderingMode) mode = argsArray[i][0];
+      else if (fn === OPS.showText && isBlank(argsArray[i])) continue; // Word writes spaces after a picture
+      else if (fn === OPS.showText && mode === 3) ocr = true;
+      else if (i > d.order && (fn === OPS.showText || fn === OPS.shadingFill || (fn === OPS.constructPath && argsArray[i] && argsArray[i][0] !== OPS.endPath) || draws.some((o) => o.order === i))) return null;
+    }
+    return { box: d.box, ocr };
   }
 
   /**
@@ -2306,7 +2358,7 @@
     return kept;
   }
 
-  const api = { keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, isOnVividFill, isGrayLabel, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isLetterHole, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
+  const api = { withLightness, scanPicture, keepWhiteGlyphs, textPieces, unifyText, contrast, joinPanels, isPaper, panelBackground, lightPanels, paintPanel, PAGE_L, INK_L, TONE_MAX_L, darkLab, paperTone, mapColor, imageRects, imageDraws, whiteFills, uncoverPaper, isSoftShadow, blendLayer, trimEdges, framedPart, isPageDrawing, pagePhotos, shadingRects, fillRects, isOnVividFill, isGrayLabel, darkShare, isLightTextPanel, meanL, meanLab, isFlatGraphic, isLetterHole, isQrCode, isPaleBackdrop, muteBackdrop, darkenPixels, rgbToOklab };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DPPdfDark = api;
 })(typeof self !== 'undefined' ? self : this);
