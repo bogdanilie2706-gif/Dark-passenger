@@ -1295,6 +1295,21 @@
       const b = p.getBoundingClientRect();
       return r.left >= b.left - 2 && r.right <= b.right + 2 && r.top >= b.top - 2 && r.bottom <= b.bottom + 2;
     };
+    // A veil drawn by a ::before/::after of a box around the photo, beside the text (uipath.com's hero: cream to clear).
+    const veiledFrame = (m, el, r) => {
+      for (let p = m.parentElement, i = 0; p && i < 4 && !p.contains(el); p = p.parentElement, i++) {
+        if (boxIdx === undefined) boxIdx = pseudoIndexFor(doc);
+        if (!hasPseudoId(p) && !mayHavePseudoBox(boxIdx, p)) continue;
+        for (const which of ['::before', '::after']) {
+          const ps = win.getComputedStyle(p, which);
+          if (ps.content === 'none' || ps.position !== 'absolute' || !(ps.backgroundImage || '').includes('gradient(')) continue;
+          if (!(parseFloat(ps.width) >= p.clientWidth - 2 && parseFloat(ps.height) >= p.clientHeight - 2)) continue;
+          const veil = veilAt(ps.backgroundImage, p.getBoundingClientRect(), r);
+          if (veil && veil.a * parseFloat(ps.opacity) > 0.3 && (Color.rgbToOklch(veil).l >= VEIL_LIGHT_L || p.style.getPropertyValue(which === '::before' ? '--dp-b1' : '--dp-a1'))) return true;
+        }
+      }
+      return false;
+    };
     // `ownBg`: the background of el itself does not count as a card between it and the photo.
     const onOpaqueMedia = (el, ownBg) => {
       if (!cardMedia) {
@@ -1317,6 +1332,7 @@
         if (pb && pb.a > 0.3 && !(ownBg && p === el)) return false; // a card or scrim between text and photo
         if (veiled(p, pcs, r) || plateBefore(p, r, win, veiled) || panelOf(p, r)) return false;
       }
+      if (veiledFrame(m, el, r)) return false;
       if (m.localName === 'video') return true;
       let data = mediaAlpha.get(m);
       if (data === undefined) {
@@ -1901,7 +1917,8 @@
               const c = Color.parse(cs.fill);
               if (c && c.a > 0) {
                 const m = mapCached('bg', cs.fill, c, null);
-                if (!m.same) writes.push(['fill', m.css]);
+                // A dark one stays; painted with the text color it would follow the light one we write (wayground.com's hero).
+                if (!m.same || cs.fill === cs.color) writes.push(['fill', m.css]);
               }
             } else {
               let how = glyphOnSvgShape(el, win, svgShapes, cs.fill) || isScrimIcon(Color.parse(cs.fill), Color.parse(cs.stroke));
@@ -4191,7 +4208,7 @@
   const VEIL_LIGHT_L = 0.8;
   const GRADIENT_SIDES = { 'to top': 0, 'to right': 90, 'to bottom': 180, 'to left': 270 };
   /**
-   * Pure (4.166): the color of a straight gradient (one layer; up, down, left or right) under the middle of `r`, when it fills
+   * Pure (4.166): the color of a straight gradient (one layer, any angle) under the middle of `r`, when it fills
    * the box `b`: a headline above the strong part of a fade still lies on the clear photo. Null when it is another kind.
    */
   function gradientAt(img, b, r) {
@@ -4204,9 +4221,11 @@
       deg = first in GRADIENT_SIDES ? GRADIENT_SIDES[first] : parseFloat(first);
     }
     const w = b.right - b.left, h = b.bottom - b.top;
-    if (![0, 90, 180, 270].includes(deg) || !(w > 0 && h > 0) || parts.length < 2) return null;
-    const x = ((r.left + r.right) / 2 - b.left) / w, y = ((r.top + r.bottom) / 2 - b.top) / h;
-    return stopAt(parts, deg % 180 ? w : h, Math.max(0, Math.min(1, deg === 0 ? 1 - y : deg === 90 ? x : deg === 180 ? y : 1 - x)));
+    if (!Number.isFinite(deg) || !(w > 0 && h > 0) || parts.length < 2) return null; // toward a corner: not read
+    const x = (r.left + r.right) / 2 - (b.left + b.right) / 2, y = (r.top + r.bottom) / 2 - (b.top + b.bottom) / 2;
+    const sin = Math.sin(deg * Math.PI / 180), cos = Math.cos(deg * Math.PI / 180);
+    const len = Math.abs(w * sin) + Math.abs(h * cos);
+    return stopAt(parts, len, Math.max(0, Math.min(1, 0.5 + (x * sin - y * cos) / len)));
   }
 
   /** Pure: the color `at` (0-1) of the way along a gradient of length `len` px, from its color stops as CSS texts; null when one can't be read. */

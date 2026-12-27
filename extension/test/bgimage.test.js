@@ -132,7 +132,10 @@ test('gradientAt: a see-through gradient at the height of the text (4.166, polim
   assert.strictEqual(at(fade, 60, 120).a, 0); // a text at the top lies on the clear photo
   assert.strictEqual(at('linear-gradient(90deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.7) 30%)', 58, 103, 1000, 1100).a, 0.7);
   assert.deepStrictEqual(at('linear-gradient(rgb(0, 0, 0), rgb(100, 100, 100), rgb(200, 200, 200))', 375, 375), { r: 100, a: 1 }); // stops without a place, downwards
-  assert.strictEqual(at('linear-gradient(45deg, rgb(0, 0, 0), rgb(255, 255, 255))', 60, 120), null);
+  // Slanted (uipath.com's hero, 4.49): strong at the left, clear at the right.
+  const slant = 'linear-gradient(100deg, rgba(255, 240, 220, 0.95) 0%, rgba(255, 240, 220, 0.55) 48%, rgba(255, 240, 220, 0) 70%)';
+  assert.ok(at(slant, 300, 400, 80, 500).a > 0.7 && at(slant, 300, 400, 1000, 1200).a === 0);
+  assert.strictEqual(at('linear-gradient(to top right, rgb(0, 0, 0), rgb(255, 255, 255))', 60, 120), null);
   assert.strictEqual(at('radial-gradient(rgb(0, 0, 0), rgb(255, 255, 255))', 60, 120), null);
 });
 
