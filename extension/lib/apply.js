@@ -22,7 +22,7 @@
   // element names the rules it needs in data-dp-id and has the colors inline, in custom properties.
   // One rule per element made every pass rewrite the sheet, and that restyles the whole page (notion.com:
   // ~400 ms per pass on a slow CPU, 4.111).
-  const PSEUDO_PROPS = ['background-color', 'background-image', 'color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'background-size', 'background-position', 'content', 'filter'];
+  const PSEUDO_PROPS = ['background-color', 'background-image', 'color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'background-size', 'background-position', 'content', 'filter', 'background-blend-mode'];
   const pseudoToken = (pseudo, prop) => pseudo[2] + PSEUDO_PROPS.indexOf(prop); // '::before', 'color' -> 'b2'
   // NOT_ID: the weight of an id, so a page's own `.icon-x::before{color:... !important}` loses (lenovo.com, 4.140).
   const NOT_ID = '#dark-passenger-none';
@@ -2168,7 +2168,10 @@
               // A dark picture the site itself turns light (digisport.ro's slider arrow, invert(1)): a light copy would come out black.
               const under = !inline && (isDivider(ps, content) || (isPseudoBackdrop(ps) && !lightTextIn(el, win, st.textColor))) ? pseudoGround(doc, st, el, pimg) : null;
               if (under) decls.push(['background-image', groundSvgUrl(under, (css, c) => mapCached('bg', css, c, null).css, false)]);
-              const copy = !under && !inline && !turnedLight(ps.filter) && !turnedLight(cs.filter) && pseudoPicture(doc, st, el, ps);
+              // White paper can only carry dark texts, so light ones elsewhere in the box (helm.sh's blue notice) say nothing here.
+              const paper = !under && !inline && isPseudoBackdrop(ps) ? pseudoPaper(doc, st, el, pimg) : false;
+              if (paper) decls.push(['background-blend-mode', 'multiply'], ['background-color', mapCached('bg', 'rgb(255, 255, 255)', { r: 255, g: 255, b: 255, a: 1 }, null).css]);
+              const copy = !under && !paper && !inline && !turnedLight(ps.filter) && !turnedLight(cs.filter) && pseudoPicture(doc, st, el, ps);
               if (copy) {
                 decls.push(['background-image', Color.cssUrl(copy.url)]);
                 if (copy.crop) decls.push(['background-size', copy.crop], ['background-position', '0px 0px']);
@@ -2302,7 +2305,7 @@
       const pseudoIds = new Map(); // element -> its data-dp-id
       for (const [el, pseudo, decls] of pseudoJobs) {
         // Every value is validated before it becomes CSS text; a bad one drops the pseudo's colors (6.9).
-        if (!decls.length || !decls.every(([p, v]) => (p === 'filter' ? v === 'none' || null : /^(?:content|background-(?:image|size|position))$/.test(p) ? Color.safeCssValue(v) : Color.safeCssColor(v)) !== null)) continue;
+        if (!decls.length || !decls.every(([p, v]) => (p === 'filter' ? v === 'none' || null : p === 'background-blend-mode' ? v === 'multiply' || null : /^(?:content|background-(?:image|size|position))$/.test(p) ? Color.safeCssValue(v) : Color.safeCssColor(v)) !== null)) continue;
         let w = jobOf.get(el);
         if (!w) { w = []; jobs.push([el, w, false]); jobOf.set(el, w); }
         for (const [p, v] of decls) {
@@ -5787,7 +5790,7 @@
       sumC += o.c;
       // Very dark colored ink counts too (W3C's #002a56 ring lettering next to its blue mark, 4.58):
       // it disappears on the dark page like black text and gets the recolored copy.
-      if (o.l < 0.45 && o.c >= 0.08) darkColored++;
+      if (o.l < 0.45 && o.c >= 0.06) darkColored++; // letsencrypt.org's #2c3c69 is 0.08, its smoothed edges less
       if (o.l >= 0.7) light++;
       if ((o.l < 0.4 && o.c < 0.06) || o.l < 0.35) dark++;
       else if (o.c >= 0.1 && o.l >= 0.45) {
@@ -6444,6 +6447,10 @@
       return 'tainted';
     }
     const cls = classifyIconPixels(data, w, h);
+    // The site paints the whole sign black (pulumi.com's customers): a recolored copy would be painted black too.
+    if (siteFilter && cls.transparentFrac >= 0.2 && r.width <= PAINTED_MAX_W && paintsDark(siteFilter)) {
+      return liftPaintedIcon(doc, img, siteFilter, 'img') ? 'inverted' : 'checked';
+    }
     if ((cls.darkInk || cls.backdrop || cls.invert) && madeForDark(doc, img, cls, data)) return 'checked';
     if ((cls.darkInk || cls.backdrop || cls.invert) && recolorFlagLogo(doc, img, img, 0, 0, data)) return 'recolored';
     if (cls.darkInk && recolorIcon(doc, img, img, 0, 0, { pixels: liftDarkInkPixels })) return 'recolored';
@@ -7281,12 +7288,17 @@
   const BG_LOGO_SCAN_MAX = 300;
   const BG_LOGO_RESCAN_MS = [800, 2500, 6000];
   const bgLogoDone = new WeakMap(); // el -> 'pending' | null (not a dark logo) | {url, size}
+  /** Pure: the address in one url() value, or null; between quotes it may hold brackets (algolia.com's "image (2).png"). */
+  function urlAddress(value) {
+    const m = /^url\(\s*(?:"([^"]+)"|'([^']+)'|([^"')]+))\s*\)$/.exec(value);
+    return m ? m[1] || m[2] || m[3] : null;
+  }
   function bgLogoUrl(cs) {
     // A fully transparent gradient layer in front (wikipedia.org's old SVG-fallback trick) paints nothing.
     const img = String(cs.backgroundImage || '').replace(/^(linear-gradient\(\s*(rgba\([^)]*,\s*0\)|transparent)\s*,\s*(rgba\([^)]*,\s*0\)|transparent)\s*\)\s*,\s*)+/, '');
     if (!/^url\(/.test(img) || img.includes(',') || /^url\(["']?data:/.test(img)) return null;
     if (String(cs.backgroundRepeat).trim() !== 'no-repeat') return null;
-    return (img.match(/^url\(\s*["']?([^"')]+)["']?\s*\)$/) || [])[1] || null;
+    return urlAddress(img);
   }
   const BG_LAYERS_MAX = 4;
   const BG_LAYER_MAX_W = 64;
@@ -7302,7 +7314,7 @@
     if (!list(cs.backgroundRepeat).every((x) => x === 'no-repeat')) return null;
     const sizes = list(cs.backgroundSize);
     const out = imgs.map((img, i) => {
-      const url = (img.match(/^url\(\s*["']?([^"')]+)["']?\s*\)$/) || [])[1];
+      const url = urlAddress(img);
       const width = (sizes[i % sizes.length].match(/^([\d.]+)px\b/) || [])[1];
       return url && !/^data:/.test(url) && width > 0 && width <= BG_LAYER_MAX_W ? { url, width: Number(width) } : null;
     });
@@ -8618,7 +8630,7 @@
   }
   /** Pure: a big ::before/::after laid behind the texts of its box. Unit-tested. */
   function isPseudoBackdrop(ps) {
-    return ps.position === 'absolute' && parseInt(ps.zIndex, 10) < 0 && parseFloat(ps.width) >= 600 && parseFloat(ps.height) >= 200;
+    return (ps.position === 'absolute' || ps.position === 'fixed') && parseInt(ps.zIndex, 10) < 0 && parseFloat(ps.width) >= 600 && parseFloat(ps.height) >= 200;
   }
   /** Pure: the wide low shape between two sections (cassandra.apache.org's white wedge, in the color of the next one). Unit-tested. */
   function isDivider(ps, content) {
@@ -8649,6 +8661,35 @@
       scheduleFlush();
     });
     return null;
+  }
+  /** Is it a picture on white paper behind the page's texts (helm.sh's map lines)? Blended with a dark color it needs no copy. Looked at once. */
+  function pseudoPaper(doc, st, el, image) {
+    const url = bgLogoUrl({ backgroundImage: image, backgroundRepeat: 'no-repeat' });
+    let abs;
+    try { abs = new URL(url, doc.baseURI); } catch (e) { return false; }
+    if (!url || !/^https?:$/i.test(abs.protocol) || /\.svg$/i.test(abs.pathname)) return false;
+    const key = 'paper ' + abs.href;
+    const known = st.pseudoPics.get(key);
+    if (known) {
+      if (known.els) known.els.add(el);
+      return known.copy;
+    }
+    if (st.pseudoPics.size >= PSEUDO_PICS_MAX) return false;
+    const entry = { els: new Set([el]), copy: false };
+    st.pseudoPics.set(key, entry);
+    loadReadable(doc, abs.href).then((src) => {
+      if (!src) return;
+      const c = doc.createElement('canvas');
+      c.width = c.height = 128;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(src, 0, 0, 128, 128);
+      entry.copy = darkenPaperPixels(ctx.getImageData(0, 0, 128, 128).data, { r: 0, g: 0, b: 0 });
+    }).catch(() => {}).then(() => {
+      const els = Array.from(entry.els).filter((e) => e.isConnected);
+      entry.els = null;
+      if (entry.copy) readAgain(doc, els);
+    });
+    return false;
   }
   /**
    * The light copy ({ url, nw, nh }) of a small dark picture drawn by a ::before/::after (nature.org's black menu

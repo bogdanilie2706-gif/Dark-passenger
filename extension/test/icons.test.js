@@ -112,6 +112,7 @@ test('bgLogoUrl: one no-repeat url() background is a logo candidate; tiles, grad
   const cs = (backgroundImage, backgroundRepeat = 'no-repeat') => ({ backgroundImage, backgroundRepeat });
   assert.strictEqual(bgLogoUrl(cs('url("https://www.un.org/images/logo-en.svg")')), 'https://www.un.org/images/logo-en.svg');
   assert.strictEqual(bgLogoUrl(cs('url(/logo.png)')), '/logo.png');
+  assert.strictEqual(bgLogoUrl(cs('url("https://a.org/hero%20(2).png")')), 'https://a.org/hero%20(2).png'); // algolia.com
   assert.strictEqual(bgLogoUrl(cs('url("/logo.png")', 'repeat')), null);
   assert.strictEqual(bgLogoUrl(cs('linear-gradient(red, blue)')), null);
   assert.strictEqual(bgLogoUrl(cs('url("/a.png"), url("/b.png")')), null);
@@ -313,6 +314,12 @@ test('dark brand-colored letters beside a vivid mark get the dark-ink lift (4.98
   const rv = A.classifyIconPixels(v, 100, 1);
   assert.strictEqual(rv.backdrop, true);
   assert.strictEqual(rv.darkInk, false);
+});
+
+test('grayish navy letters beside an orange sign get the dark-ink lift (letsencrypt.org, 4.49)', () => {
+  const d = buf(100, 1, (i) => (i < 70 ? [0, 0, 0, 0] : i < 80 ? [44, 60, 105, 255] : i < 90 ? [50, 64, 102, 255] : [249, 161, 29, 255]));
+  const r = A.classifyIconPixels(d, 100, 1);
+  assert.deepStrictEqual([r.invert, r.backdrop, r.darkInk], [false, false, true]);
 });
 
 test('colorMarkMask: navy lettering as dark as ink is recolored, the vivid mark beside it stays (4.130, plos.org)', () => {

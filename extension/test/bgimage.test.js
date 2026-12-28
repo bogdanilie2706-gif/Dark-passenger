@@ -254,6 +254,7 @@ test('darkenPaperPixels: the white of a drawing on paper gets dark, its colors s
 test('isPseudoBackdrop: only a big layer under the texts (4.49, TensorFlow)', () => {
   const ps = { position: 'absolute', zIndex: '-1', width: '1440px', height: '904px' };
   assert.strictEqual(A.isPseudoBackdrop(ps), true);
+  assert.strictEqual(A.isPseudoBackdrop({ ...ps, position: 'fixed' }), true); // helm.sh
   assert.strictEqual(A.isPseudoBackdrop({ ...ps, zIndex: 'auto' }), false);
   assert.strictEqual(A.isPseudoBackdrop({ ...ps, width: '24px' }), false);
 });
