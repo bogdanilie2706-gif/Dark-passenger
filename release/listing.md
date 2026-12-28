@@ -20,20 +20,23 @@ Instead of inverting colors, it uses a small model trained on how real designers
 - **Readable text.** Text is checked against the background it's actually shown on; long paragraphs get extra contrast.
 - **Images stay as they are.** Photos are never inverted; small dark icons and logos on transparent backgrounds are lightened so they stay visible.
 - **Dark PDFs.** PDFs you open from a web page show in a dark viewer: pages are darkened with their colors' hue kept (charts still read the same), photos are untouched, text can be selected and searched (Ctrl+F), and Save/Print give you the original file. One switch in the toolbar popup turns it off; a button opens the PDF in Firefox's own viewer.
-- **Your adjustments.** From the toolbar button: turn the theme off for a site, make its background darker or lighter, or regenerate the theme.
-- **Private by design.** Everything runs inside your browser: the color model ships with the add-on and site themes are cached on your device. No account, no tracking, nothing is sent anywhere. It only re-reads things the page already uses: the PDF you opened, and small logos or text pictures to check if they're dark.
+- **Your adjustments.** From the toolbar button: turn the theme off for a site, make backgrounds darker or lighter (for one site or for all), or regenerate the theme. In Settings you can force our theme on a site that has a dark theme of its own.
+- **Private by design.** Everything runs inside your browser: the color model ships with the add-on and site themes are cached on your device. No account, no tracking, nothing is sent anywhere. It only re-reads things the page already uses: the PDF you opened, small logos, drawings and text pictures (to check whether they're dark) and style files (to see which rules set colors).
 
 Themes you haven't used for 30 days are deleted automatically. In private windows nothing is saved: the theme is built for the visit and forgotten when you close the last private window.
 
-**Screenshots** (1280×800, public pages only, no text added to the images; paste the captions into each screenshot's caption field):
+**Screenshots** (1280×800, made with 1.0.0 on public pages, no text added to the images; paste the captions into each screenshot's caption field):
 - `screenshots/wikipedia-light.png`: "Wikipedia as it normally looks."
-- `screenshots/wikipedia-dark-passenger.png`: "The same page with Dark Passenger: dark shades that fit the site, links keep their blue."
-- `screenshots/scikit-learn-dark-passenger.png`: "Documentation without a dark theme of its own: code, links and logos stay readable."
+- `screenshots/wikipedia-dark-passenger.png`: "The same page with Dark Passenger: links keep their blue, photos stay as they are."
+- `screenshots/nps-light.png`: "The US National Park Service, light."
+- `screenshots/nps-dark-passenger.png`: "The same page with Dark Passenger: the photo is untouched, buttons keep their green."
+- `screenshots/scikit-learn-dark-passenger.png`: "Documentation: code, links and logos stay readable."
+- `screenshots/pdf-dark-passenger.png`: "A NASA fact sheet in the dark PDF viewer."
 
-**Support / homepage:** (owner: add a URL or email, or leave empty)
+**Support email:** darkpassenger.support@gmail.com
 
-**License:** (owner: choose one, e.g. MIT)
+**Homepage:** https://github.com/bogdanilie2706-gif/Dark-passenger (once the repository is public)
 
-**Version notes (0.2.0):** Dark PDF viewer (switch "Dark PDFs" in the popup). Small brand buttons keep their color; fewer white flashes while a page loads.
+**License:** GNU General Public License v3.0. The bundled PDF viewer is Mozilla's PDF.js, under the Apache License 2.0.
 
-**Version notes (0.1.0):** First public version.
+**Version notes (1.0.0):** First public version. Dark themes for light websites, a dark PDF viewer, per-site background adjustment, and a settings page for forcing the theme on sites that have their own.

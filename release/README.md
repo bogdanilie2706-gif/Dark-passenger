@@ -1,23 +1,45 @@
-# Release kit for addons.mozilla.org (owner submits)
+# Release kit for addons.mozilla.org
 
-Everything needed to submit Dark Passenger 0.2.0 (or 0.1.0, see below) to Firefox Add-ons (AMO). **The upload, the account and the final choices are yours**.
+Everything needed to submit Dark Passenger 1.0.0 to Firefox Add-ons (AMO). The upload and the account are the owner's.
 
-## Files
-| file | what |
+## What to paste where
+Log in at addons.mozilla.org → Developer Hub → **Submit a New Add-on**.
+
+| AMO asks for | give it |
 |---|---|
-| `dark_passenger-0.2.0.zip` | the add-on package with the dark PDF viewer (not in git; rebuild below). Lint 2026-12-26: 0 errors, 6 warnings, all inside the unmodified PDF.js files (see reviewer notes) |
-| `dark_passenger-0.1.0.zip` | the earlier package without the PDF viewer (built 2026-12-10, kept for reference) |
-| `listing.md` | name, summary, description, categories, tags to paste into the listing |
-| `privacy.md` | privacy policy (the add-on collects no data) |
-| `screenshots/` | listing screenshots (1280×800): Wikipedia light vs dark, scikit-learn docs dark |
+| How to distribute this version | **On this site** (public listing) |
+| Upload | `release/dark_passenger-1.0.0.zip` |
+| Compatible with | Firefox (desktop) only; it was never tested on Android |
+| Do you use minifiers, bundlers, template engines...? | **No**. If the form offers a source upload anyway, attach `dark_passenger-1.0.0-source.zip` (made below) |
+| Name, Summary, Description | the texts in `listing.md` |
+| Categories, tags | `listing.md` |
+| Support email | `darkpassenger.support@gmail.com` |
+| Support site / homepage | `https://github.com/bogdanilie2706-gif/Dark-passenger` (only if the repo is public by then) |
+| License | **GNU General Public License v3.0** |
+| Privacy policy: "This add-on has a privacy policy" | yes, paste `privacy.md` |
+| Notes to reviewer | the text under "Notes to the reviewer" below |
+| Version notes | `listing.md`, "Version notes (1.0.0)" |
+| Icon (after submitting, Edit Product Page → Images) | `release/icons/icon-128.png` |
+| Screenshots (same place) | the PNGs in `release/screenshots/`, captions in `listing.md` |
 
-## Rebuild the package
+The add-on ID `dark-passenger@bay-harbor` is permanent from the first upload. Every later upload needs a higher version.
+
+After AMO accepts it: put the add-on's address in the main `README.md` (Install) and set the git tag for the version.
+
+## Build the package
 ```powershell
 cd extension; npx web-ext lint --source-dir .; npx web-ext build --artifacts-dir ..\release --overwrite-dest
 ```
-Lint was clean (0 errors, 0 warnings) for 0.1.0 on 2026-12-10. Mozilla's PDF.js viewer must be in place first: download `pdfjs-6.5.438-dist.zip` from https://github.com/mozilla/pdf.js/releases/tag/v6.5.438 into a folder, unpack it into `dist` beside it, then `cd extension; node scripts/vendor-pdfjs.mjs <that folder>`. The script checks the zip's SHA-256, copies the needed files unmodified to `pdf/vendor/` and writes `pdf/viewer.html` and `pdf/locale.json`.
+The zips are not in git. Lint on 2026-12-28: 0 errors, 6 warnings, all inside the unmodified PDF.js files.
 
-### Verify the vendored PDF.js (for you or the reviewer)
+Source zip for the reviewer (from the repo root, after committing):
+```powershell
+git archive --format=zip -o release\dark_passenger-1.0.0-source.zip HEAD
+```
+
+Mozilla's PDF.js viewer must be in place first: download `pdfjs-6.5.438-dist.zip` from https://github.com/mozilla/pdf.js/releases/tag/v6.5.438 into a folder, unpack it into `dist` beside it, then `cd extension; node scripts/vendor-pdfjs.mjs <that folder>`. The script checks the zip's SHA-256, copies the needed files unmodified to `pdf/vendor/` and writes `pdf/viewer.html` and `pdf/locale.json`.
+
+### Verify the vendored PDF.js
 `pdf/vendor/VERSION` lists the SHA-256 of every vendored file under its path inside Mozilla's release zip. With a POSIX shell (Git Bash, Linux, macOS), from `extension/`:
 ```sh
 curl -LO https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-dist.zip
@@ -28,25 +50,32 @@ cd pjv && sha256sum -c sums          # 303 lines, all "OK"
 ```
 `pdf/viewer.html` is `web/viewer.html` of the same zip with other paths and two added lines (our `viewer.js` and `viewer.css`).
 
-## Decide before submitting
-1. **Add-on ID**: `manifest.json` has `dark-passenger@local`. It's permanent once published: pick your own, e.g. `dark-passenger@<your-domain-or-github-name>`.
-2. **Icon**: `extension/icons/icon.svg` is a placeholder (crescent on a dark square). Keep or replace; AMO also asks for a 128×128 listing icon (export the SVG to PNG).
-3. **License, support URL/email** (in `listing.md`).
-4. **Listed or self-distributed**: "On this site" (public listing, reviewed) or "On your own" (signed file only, no listing).
-5. **Version**: the repo is now at 0.2.0 (PDF viewer included). You can upload 0.2.0 directly as the first version, or 0.1.0 first; every later upload needs a higher version.
+## Notes to the reviewer
+Paste this:
 
-## Steps (you, logged in to AMO)
-1. addons.mozilla.org → Developer Hub → Submit a New Add-on → choose listed / self-distributed.
-2. Upload `dark_passenger-0.2.0.zip`; it runs the same validation as `web-ext lint`.
-3. **Source code question**: answer **No** (no minifier, bundler or transpiler; files are plain JS). `model/model.json` is a trained model's data (decision trees), generated by `model/export.py` in this repo; mention that in the reviewer notes below. Also attach a source zip anyway (the reviewer notes promise one): `git archive --format=zip -o dark_passenger-0.2.0-source.zip dev`.
-4. Paste the listing text, add the screenshots and the privacy policy.
-5. Reviewer notes (paste): *"Plain JavaScript, no build step. model/model.json is the exported scikit-learn model (gradient-boosted trees) used to pick dark colors: it holds only numeric split thresholds and leaf values (plus the model name, version and feature/output names as plain strings), loaded with fetch(...).json() (JSON.parse) and evaluated by plain tree walking in lib/model.js; no eval, no dynamic code. It is generated by model/export.py (source: https://github.com/bogdanilie2706-gif/Dark-passenger, branch dev; a source zip is attached). All model inference and the per-site palette cache stay on the device (browser.storage.local); nothing is sent anywhere. Every fetch the add-on makes: (1) model/model.json from its own package (background.js); (2) in the PDF viewer (pdf/viewer.html), the PDF the user just opened, from that same address (Firefox adds the site's cookies, as for its own viewer), through PDF.js getDocument; (3) in the content script, small cross-origin logo images the page already shows (rendered at most 200x200 px, a logo strip at most 400 px long, or a line of text drawn as a picture at most 600x160 px), with cache: 'force-cache' and credentials: 'omit', because a canvas can't read their pixels otherwise; only to decide whether to invert or recolor them. This runs in the content script, so it may reach the network when Firefox's partitioned cache misses; it is limited: aborted unless the response is image/*, and at most 150 KB (Content-Length checked first, otherwise the stream is cut at 150 KB), see readLimitedImage in lib/apply.js. Colors written into style rules are validated (rgb()/rgba()/hex only, see safeCssColor in lib/color.js) and image URLs are escaped. No 'tabs' permission: the popup reads the current tab's address through the host permission and uses tabs.reload after regenerating a site's theme. pdf/vendor/ is Mozilla's PDF.js viewer, unmodified, from the official release pdfjs-6.5.438-dist.zip (https://github.com/mozilla/pdf.js/releases/tag/v6.5.438); pdf/vendor/VERSION lists the SHA-256 of every file under its path in that zip, checkable with `sha256sum -c`. pdf/viewer.html is the release's web/viewer.html with other paths plus our viewer.js and viewer.css. The three .wasm files there (jbig2, openjpeg, qcms) are PDF.js's own decoders for JBIG2 and JPEG 2000 pictures and ICC colors; they are the only reason for 'wasm-unsafe-eval' in the content security policy. PDF scripting is off and its files (sandbox, quickjs) are not included. All lint warnings are inside those files. pdf/darkener.js wraps page.render() so each page's pixels are recolored in a worker (pdf/darkworker.js) before they are shown. webRequest/webRequestBlocking only look at the response headers of top-level navigations to redirect PDFs to the add-on's own viewer; no page or request body is read."*
+```text
+Plain JavaScript, no build step, no minifier. Source: https://github.com/bogdanilie2706-gif/Dark-passenger (branch dev).
 
-## Permissions, for the review
-- `storage`: per-site themes in `browser.storage.local`.
-- `alarms`: daily cleanup of themes unused for 30 days.
-- `tabs`: the popup reads the current tab's URL to show and toggle the site, and reloads the tab after "Regenerate theme".
-- `<all_urls>` host permission + content script on all pages: needed to theme any site, and to let the PDF viewer download a PDF from any site.
-- Style files from another host: their rules are hidden from a content script, so `lib/apply.js` (`copySheets`) reads the same file once more with `fetch(url, { mode: 'cors', credentials: 'omit', cache: 'force-cache' })`, only if the server's CORS headers allow it (1 MB per file, 100 files and 3 MB per page). The text goes into a constructed `CSSStyleSheet` that is never attached to the page; it is only used to look up which selectors set colors.
-- `webRequest` + `webRequestBlocking` (0.2.0): to see that a top-level page response is a PDF (Content-Type / .pdf address, not a download) and redirect it to the add-on's viewer before Firefox opens it. Only headers of main-frame responses are checked; nothing is stored. Turned off by the "Dark PDFs" switch.
-- `web_accessible_resources: pdf/viewer.html` (0.2.0): a redirect target must be web-accessible.
+MODEL. model/model.json is an exported scikit-learn model (gradient-boosted trees) that picks dark colors. It holds only numeric split thresholds and leaf values, plus the model name, version and feature names. It is read as JSON and evaluated by plain tree walking in lib/model.js: no eval, no dynamic code. It is generated by model/export.py in the repository.
+
+DATA. Everything is computed on the device and stored in browser.storage.local (storage.session for private windows). Nothing is sent anywhere.
+
+EVERY FETCH THE ADD-ON MAKES
+1. model/model.json from its own package (background.js).
+2. PDF viewer (pdf/viewer.html): the PDF the user just opened, from that same address, with the site's cookies as in Firefox's own viewer, through PDF.js getDocument.
+3. Small images from another host that the page already shows, because a canvas cannot read their pixels otherwise (fetchSmallImage in lib/apply.js): only to decide whether a logo is dark and has to be made light. Shown at 200x200 px at most, or a strip up to 400 px long, or a line of text drawn as a picture up to 720x160 px. credentials: 'omit', cache: 'force-cache', image/* only, cut off at 150 KB (readLimitedImage).
+4. Style files from another host that the page already uses, because their rules are hidden from a content script (copySheets in lib/apply.js): mode: 'cors', credentials: 'omit', cache: 'force-cache', text/css only, only if the server's CORS headers allow it, at most 1 MB per file, 100 files and 3 MB per page. The text goes into a constructed CSSStyleSheet that is never attached to the page; it is only used to look up which selectors set colors.
+5. SVG pictures and icon files of the page's own site that the page already uses (svgSource and darkSpriteUse in lib/apply.js), cache: 'force-cache', to read the colors they draw with.
+Fetches 3-5 normally come from Firefox's cache, but can reach the network when its partitioned cache misses.
+
+PERMISSIONS
+- <all_urls>: the theme can be needed on any site, and the PDF viewer reads a PDF from the site it is on. There is no "tabs" permission: the popup and the settings page see tab addresses through the host permission, to show the current site and reload its tabs after a change.
+- storage: one theme per site and the settings.
+- alarms: once a day, themes unused for 30 days are deleted.
+- webRequest, webRequestBlocking: only the response headers of top-level pages are read, to redirect PDFs to the add-on's viewer before Firefox opens them. No page or request body is read. The "Dark PDFs" switch in the popup turns it off.
+- web_accessible_resources pdf/viewer.html: the target of a redirect has to be web-accessible.
+
+PDF.JS. pdf/vendor/ is Mozilla's PDF.js viewer, unmodified, from the official release pdfjs-6.5.438-dist.zip (https://github.com/mozilla/pdf.js/releases/tag/v6.5.438). pdf/vendor/VERSION lists the SHA-256 of every file under its path in that zip. pdf/viewer.html is the release's web/viewer.html with other paths plus our viewer.js and viewer.css. The three .wasm files (jbig2, openjpeg, qcms) are PDF.js's own decoders for JBIG2 and JPEG 2000 pictures and ICC colors; they are the only reason for 'wasm-unsafe-eval' in the content security policy. PDF scripting is off and its files are not included. pdf/darkener.js wraps page.render() so that each page's pixels are recolored in a worker (pdf/darkworker.js) before they are shown. All lint warnings are inside the PDF.js files.
+
+STYLE VALUES. Colors written into style rules are validated (rgb()/rgba()/hex only, safeCssColor in lib/color.js) and image addresses are escaped.
+```

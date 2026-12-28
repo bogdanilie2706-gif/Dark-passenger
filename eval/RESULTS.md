@@ -29,3 +29,18 @@ WCAG pass = text/link contrast against the method's own painted bg >= 4.5 (3.0 f
 | 2026-12-22 | 13 | 2 | 0 | pdf-emotions-deck-p8, www.ikea.com_gb-en |
 
 Comments are turned into tasks in docs/TASKS.md; the JSON files keep them with the task ids.
+
+## Against Dark Reader (default settings, npm darkreader 4.9.135), same 26 sites
+
+| method | site-mean ΔE | mean ΔE | median | bg | bg by area | text | link | border | WCAG pass |
+|---|---|---|---|---|---|---|---|---|---|
+| invertL | 27.56 | 26.51 | 19.27 | 29.88 | 20.11 | 25.76 | 26.84 | 24.60 | 71.8% |
+| baseline | 13.09 | 11.40 | 6.77 | 19.62 | 7.82 | 10.04 | 7.80 | 33.36 | 100.0% |
+| model | 10.69 | 9.03 | 6.17 | 14.36 | 6.64 | 8.49 | 6.84 | 17.08 | 100.0% |
+| darkreader | 11.39 | 10.19 | 7.52 | 13.24 | 7.19 | 9.82 | 8.21 | 21.36 | 97.2% |
+| light (no theme) | - | - | - | - | - | - | - | - | 91.2% |
+
+Measured on 26 hold-out sites, 10186 rows (8602 text/link rows for WCAG), 2026-12-28, model hgb_leaf31 16052c4321.
+bg by area = background ΔE weighted by on-screen area (capped at one viewport), averaged over sites: the surfaces you actually look at.
+ΔE = CIEDE2000 between the method's dark color and the site's real dark color (lower = closer to the designers' theme).
+WCAG pass = text/link contrast against the method's own painted bg >= 4.5 (3.0 for large text).
