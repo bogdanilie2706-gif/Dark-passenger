@@ -260,3 +260,13 @@ test('darkSymbol: a drawing in deep colors with a little white is turned over (a
   assert.strictEqual(A.darkSymbol(file, 'C'), 'turn');
   assert.strictEqual(A.darkSymbol(file, 'disc'), '', 'a white sign on its disc is fine as it is');
 });
+
+test('isFaintDecor: a big light gray pattern on a white page is not ink (prometheus.io)', () => {
+  const g = (v, a = 1) => ({ r: v, g: v, b: v, a });
+  const box = { width: 185, height: 185 };
+  assert.strictEqual(A.isFaintDecor(g(243), g(255), box), true);
+  assert.strictEqual(A.isFaintDecor(g(255), g(255), box), false);
+  assert.strictEqual(A.isFaintDecor(g(150), g(255), box), false);
+  assert.strictEqual(A.isFaintDecor(g(243), g(255), { width: 24, height: 24 }), false);
+  assert.strictEqual(A.isFaintDecor(g(243), g(30), box), false);
+});
