@@ -1021,3 +1021,13 @@ test('fadeEnd: the color a running transition ends in (convex.dev)', () => {
   assert.strictEqual(A.fadeEnd({ getAnimations: () => [fade('color', 'red')] }, 'backgroundColor'), null);
   assert.strictEqual(A.fadeEnd({}, 'backgroundColor'), null);
 });
+
+test('isRingTrack: the pale ring under the arc of a round chart (umami.is)', () => {
+  const white = { r: 255, g: 255, b: 255, a: 1 };
+  assert.ok(A.isRingTrack({ r: 238, g: 241, b: 247, a: 1 }, white));
+  assert.ok(!A.isRingTrack({ r: 65, g: 132, b: 250, a: 1 }, white), 'the arc');
+  assert.ok(!A.isRingTrack({ r: 238, g: 241, b: 247, a: 1 }, { r: 20, g: 20, b: 40, a: 1 }), 'on a dark panel');
+  const ring = (r, next) => ({ localName: 'circle', getAttribute: (a) => (a === 'r' ? r : '60'), nextElementSibling: next });
+  assert.ok(A.hasRingOnTop(ring('52', ring('52', null))));
+  assert.ok(!A.hasRingOnTop(ring('52', ring('20', null))));
+});
