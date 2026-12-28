@@ -328,3 +328,13 @@ test('swapWavePixels: a wave in the color of the section beside it follows that 
   assert.strictEqual(swapWavePixels(Uint8ClampedArray.from([255, 194, 68, 255, 10, 90, 200, 255, 0, 0, 0, 0]), swaps), false, 'a drawing');
   assert.strictEqual(swapWavePixels(Uint8ClampedArray.from([255, 194, 68, 255, 255, 194, 68, 255]), swaps), false, 'no wave: full');
 });
+
+test('endsInColor: a logo picture that runs into its bar (4.49)', () => {
+  const w = 130, h = 10;
+  const d = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) d.set([58, 51, 44, 255], i * 4);
+  d.set([240, 180, 40, 255], (3 * w + 40) * 4); // the letters
+  assert.strictEqual(A.endsInColor(d, w, h, { r: 57, g: 50, b: 43, a: 1 }), true);
+  assert.strictEqual(A.endsInColor(d, w, h, { r: 20, g: 20, b: 20, a: 1 }), false);
+  assert.strictEqual(A.endsInColor(d, w, h, { r: 57, g: 50, b: 43, a: 0 }), false);
+});
