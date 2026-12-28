@@ -5709,7 +5709,12 @@
   // original bg in st.origBgCss (our overrides are already on elements themed earlier).
   /** body's or html's own color before the first pass; kept, since switching our style off restyles the page. */
   function unthemedRootBg(st, win, el) {
-    if (!st.rootBg.has(el)) st.rootBg.set(el, readWithoutEarly(el.ownerDocument, () => win.getComputedStyle(el).backgroundColor));
+    if (!st.rootBg.has(el)) {
+      const { body, documentElement } = el.ownerDocument;
+      readWithoutEarly(el.ownerDocument, () => { // both at once: each switch restyles the page
+        for (const e of new Set([el, body, documentElement])) if (e && !st.rootBg.has(e)) st.rootBg.set(e, win.getComputedStyle(e).backgroundColor);
+      });
+    }
     return st.rootBg.get(el);
   }
   function originalParentBg(st, win, el) {
