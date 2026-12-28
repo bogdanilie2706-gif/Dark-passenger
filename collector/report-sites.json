@@ -212,7 +212,14 @@
     {
       "url": "https://glovoapp.com/en",
       "label": "Food delivery (yellow hero with a wave) · no dark theme"
-    }
+    },
+    {"url": "https://planetscale.com/", "label": "Database product, wall of customer logos (new)"},
+    {"url": "https://www.flixbus.com/", "label": "Bus travel (new)"},
+    {"url": "https://prometheus.io/", "label": "Monitoring tool, dotted background (new)"},
+    {"url": "https://gocardless.com/", "label": "Payments, cookie box in a closed component (new)"},
+    {"url": "https://www.influxdata.com/", "label": "Time series database (new)"},
+    {"url": "https://www.litera.ro/", "label": "Book shop (new)"},
+    {"url": "https://data.gov/", "label": "US open data portal (new)"}
   ],
   "ownDark": [
     {
