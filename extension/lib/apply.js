@@ -8922,7 +8922,9 @@
       if (!only && !el.getClientRects().length) continue;
       if (left-- <= 0) continue;
       const cs = win.getComputedStyle(el);
-      const url = bgLogoUrl(cs);
+      // A small part cut from a sheet drawn at a px size, with or without `repeat` (sportvision.ro's heart and cart).
+      const part = isIcon ? pseudoCrop(cs, 48) : null;
+      const url = bgLogoUrl(part ? { backgroundImage: cs.backgroundImage, backgroundRepeat: 'no-repeat' } : cs);
       if (!url) {
         const layers = bgLayerUrls(cs);
         if (layers) queueBgLayers(doc, el, layers);
@@ -8941,8 +8943,8 @@
       }
       const r = el.getBoundingClientRect();
       // Sprite sheets: only the part the box shows is checked and recolored (a box-sized copy at 0 0).
-      let crop = null;
-      if (isSpritePosition(cs.backgroundPosition)) {
+      let crop = part;
+      if (!crop && isSpritePosition(cs.backgroundPosition)) {
         crop = parseFloat(cs.borderLeftWidth) || parseFloat(cs.borderTopWidth) || parseFloat(cs.paddingLeft) || parseFloat(cs.paddingTop)
           ? null : spriteCrop(cs.backgroundPosition, cs.backgroundSize, el.clientWidth, el.clientHeight);
         if (!crop && isIcon) continue;
@@ -8958,9 +8960,12 @@
       loadReadable(doc, abs).then((src) => {
         bgLogoDone.set(el, null);
         if (!src || !el.isConnected) return;
-        const made = recoloredBg(doc, src, crop, (nw, nh) => drawnWidth(cs.backgroundSize, r.width, r.height, nw, nh));
+        const k = part && part.sheetW ? (src.naturalWidth || src.width) / part.sheetW : 1; // sheet px for one drawn px
+        const cut = part ? { x: part.x * k, y: part.y * k, w: part.w * k, h: part.h * k } : crop;
+        const made = recoloredBg(doc, src, cut, part ? part.w : (nw, nh) => drawnWidth(cs.backgroundSize, r.width, r.height, nw, nh));
         if (!made) return;
-        const { url: url2, nw, nh } = made;
+        const { url: url2 } = made;
+        const nw = part ? part.w : made.nw, nh = part ? part.h : made.nh;
         const size = String(cs.backgroundSize).trim();
         // An auto size took the file's own size: keep it, since the copy has other pixel dimensions.
         // An SVG's reported size can exceed what the box showed (un.org: 300x92 in a 275x78 link):

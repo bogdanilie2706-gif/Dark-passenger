@@ -984,3 +984,9 @@ test('isInkDrawing: a big drawing of black lines, not one with gray or colored f
   assert.strictEqual(A.isInkDrawing(make([130, 130, 130], 5), 60, 45), false);
   assert.strictEqual(A.isInkDrawing(make([0, 0, 0], 1), 60, 45), false);
 });
+
+test('pseudoCrop: a part of a sheet drawn at a px width (sportvision.ro heart, 4.49)', () => {
+  const cs = { backgroundPosition: '-210px 0px', backgroundSize: '393px auto', width: '25px', height: '30px' };
+  assert.deepStrictEqual(A.pseudoCrop(cs, 48), { x: 210, y: 0, w: 25, h: 30, sheetW: 393 });
+  assert.strictEqual(A.pseudoCrop({ ...cs, width: '60px' }, 48), null);
+});
