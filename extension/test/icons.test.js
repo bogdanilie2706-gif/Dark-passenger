@@ -933,3 +933,42 @@ test('letteringMask: flat black letters on see-through paper; not outlines aroun
   assert.strictEqual(!!A.letteringMask(px((x, y) => (inside(x, y, 0) ? [x % 55, x % 55, x % 55, 255] : null)), w, h), false);
   assert.strictEqual(!!A.letteringMask(px((x, y) => (bar(x, y) ? [0, 0, 0, 255] : [255, 255, 255, 255])), w, h), false);
 });
+
+test('keepsSiteFilter: a filter that changes nothing is none (4.49)', () => {
+  assert.strictEqual(A.keepsSiteFilter('saturate(1)'), false);
+  assert.strictEqual(A.keepsSiteFilter('saturate(100%) hue-rotate(0deg)'), false);
+  assert.strictEqual(A.keepsSiteFilter('saturate(1.5)'), true);
+});
+
+test('classifyIconPixels: dark brand letters beside a paler sign count as dark ink in a wordmark only (4.49)', () => {
+  const make = (w, h) => {
+    const d = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      const c = i % 10 === 0 ? [68, 72, 118] : i % 10 === 1 ? [125, 176, 188] : i % 30 === 2 ? [255, 255, 255] : null;
+      if (c) d.set([...c, 255], i * 4);
+    }
+    return d;
+  };
+  assert.strictEqual(A.classifyIconPixels(make(100, 30), 100, 30).darkInk, true);
+  assert.strictEqual(A.classifyIconPixels(make(60, 50), 60, 50).darkInk, false);
+});
+
+test('tintedPaper: a logo file filled with the pale color of its page (4.49)', () => {
+  const w = 40, h = 12;
+  const d = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) d.set([240, 240, 252, 255], i * 4);
+  for (let y = 4; y < 8; y++) for (let x = 5; x < 30; x++) d.set([0, 147, 221, 255], (y * w + x) * 4);
+  const ground = { r: 240, g: 240, b: 252, a: 1 };
+  assert.strictEqual(A.tintedPaper(d, w, h, ground), ground);
+  assert.strictEqual(A.tintedPaper(d, w, h, { r: 255, g: 255, b: 255, a: 1 }), null);
+  assert.strictEqual(A.tintedPaper(d, w, h, { r: 220, g: 240, b: 220, a: 1 }), null);
+  A.whitenPaper(d, ground);
+  assert.ok(A.isFlatWhiteLogo(d, w, h));
+});
+
+test('isNightGradient: dark lights on a dark color stay, light or middle ones do not (4.49)', () => {
+  const own = { r: 14, g: 45, b: 62, a: 1 };
+  assert.strictEqual(A.isNightGradient('radial-gradient(at 5% 30%, rgb(2, 75, 21) 0px, rgba(0, 0, 0, 0) 50%)', own), true);
+  assert.strictEqual(A.isNightGradient('linear-gradient(rgb(2, 75, 21), rgb(200, 220, 230))', own), false);
+  assert.strictEqual(A.isNightGradient('linear-gradient(rgb(2, 75, 21), rgb(2, 20, 21))', { r: 255, g: 255, b: 255, a: 1 }), false);
+});

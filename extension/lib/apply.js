@@ -102,6 +102,7 @@
         lateMedia: new WeakMap(), // picture still loading -> texts drawn over it (readWhenLoaded)
         pseudoPics: new Map(), // picture of a ::before/::after -> { els } while it loads, then { copy } (pseudoPicture)
         origBg: new WeakMap(), // element -> original opaque background luminance, or null
+        rootBg: new WeakMap(), // body/html -> own background before the first pass (unthemedRootBg)
         origBgCss: new WeakMap(), // element -> original computed background-color (4.19 highlights)
         seeThrough: false, // a frame inside a page we themed: a canvas the site left see-through stays so (4.125)
         canvasClear: '', // the color-scheme html got to keep it see-through ('' = we paint the canvas)
@@ -1754,7 +1755,9 @@
               const put = anchor && writes.find((w) => w[0] === 'background-color');
               const putBg = put ? Color.parse(put[1]) : null; // body's can be 'transparent' (inkscape.org went black)
               const anchorOut = anchor ? (putBg && putBg.a > 0.5 ? putBg : null) || Color.parse(mapCached('bg', bgCss, own, null).css) : null;
-              const mapped = Color.replaceColors(img, (css) => {
+              // Dark lights on a dark color of its own were drawn for a dark page (caddyserver.com's hero got lighter than the original).
+              const night = role === 'bg' && !anchorOut && isNightGradient(img, own);
+              const mapped = night ? img : Color.replaceColors(img, (css) => {
                 const c = Color.parse(css);
                 if (!c) return css;
                 const out = anchorOut && c.a > 0.5 ? Color.toCss(Object.assign(shiftLike(anchorOut, own, c), { a: c.a })) : mapCached(role, css, c, null).css;
@@ -1770,7 +1773,8 @@
               // opaque bg color showing through: the lightest of an all-dark gradient (joshwcomeau footer),
               // the darkest of an even light one (python.org yellow buttons). Mixed gradients
               // (scikit-learn hero, blue to peach) keep the parent bg: no single text color fits.
-              if (lightest && (!seeThrough || !((Color.parse(bgCss) || { a: 0 }).a > 0.5))) {
+              if (night) bgEff = Object.assign({}, own, { a: 1 });
+              else if (lightest && (!seeThrough || !((Color.parse(bgCss) || { a: 0 }).a > 0.5))) {
                 if (Color.luminance(lightest) <= GRADIENT_DARK_LUM) bgEff = lightest;
                 else if (Color.contrast(lightest, darkest) <= GRADIENT_EVEN_CONTRAST) bgEff = darkest;
                 // From dark to middle (mariadb.org's hero): made for light text, which keeps its own color there (below).
@@ -5112,6 +5116,17 @@
    * and half as wide as the element (auto sizes cover the content box): mailchimp.com's "See ..." links
    * have a yellow circle with an arrow after the text, and their dark text stayed dark (4.117).
    */
+  /** Pure: does this gradient on this background color hold only dark colors, see-through ones apart? */
+  function isNightGradient(img, own) {
+    if (!own || own.a < 0.9 || Color.rgbToOklch(own).l >= 0.4) return false;
+    let dark = true;
+    Color.replaceColors(img, (css) => {
+      const c = Color.parse(css);
+      if (c && c.a > 0.05 && Color.rgbToOklch(c).l >= 0.45) dark = false;
+      return css;
+    });
+    return dark;
+  }
   function pseudoPaintsButton(ps, box) {
     if (ps.display === 'none' || ps.visibility === 'hidden' || Number(ps.opacity) === 0) return false;
     if (/^matrix\(\s*0\s*,|^matrix\([^,]+,[^,]+,[^,]+,\s*0\s*,/.test(String(ps.transform || ''))) return false; // scaled to 0
@@ -5600,9 +5615,16 @@
 
   // Original (unthemed) opaque background behind el's parent. Elements read in pass 1 record their
   // original bg in st.origBgCss (our overrides are already on elements themed earlier).
+  /** body's or html's own color before the first pass; kept, since switching our style off restyles the page. */
+  function unthemedRootBg(st, win, el) {
+    if (!st.rootBg.has(el)) st.rootBg.set(el, readWithoutEarly(el.ownerDocument, () => win.getComputedStyle(el).backgroundColor));
+    return st.rootBg.get(el);
+  }
   function originalParentBg(st, win, el) {
     for (let p = parentOf(el); p; p = parentOf(p)) {
-      const css = st.origBgCss.has(p) ? st.origBgCss.get(p) : win.getComputedStyle(p).backgroundColor;
+      // A picture judged before the first pass: body still wears our anti-flash color (gnupg.org).
+      const css = st.origBgCss.has(p) ? st.origBgCss.get(p) : p.localName === 'body' || !parentOf(p)
+        ? unthemedRootBg(st, win, p) : win.getComputedStyle(p).backgroundColor;
       const c = Color.parse(css);
       if (c && c.a >= 0.9) return c; // a bar at 96% (ortlieb.com's consent bar) is the ground too
     }
@@ -5822,7 +5844,9 @@
       (!invert && n > 0 && transparentFrac >= 0.25 && darkColored >= 0.5 * n && darkColored + vivid + light >= 0.9 * n) ||
       // Dark brand-colored letters beside ink of another, mid-dark color and nothing light (lunduniversity.lu.se:
       // navy name, bronze seal).
-      (!invert && !backdrop && n > 0 && transparentFrac >= 0.3 && darkColored >= 0.3 * n && light === 0 && avgL < 0.5);
+      (!invert && !backdrop && n > 0 && transparentFrac >= 0.3 && darkColored >= 0.3 * n && light === 0 && avgL < 0.5) ||
+      // A wordmark: dark brand-colored letters beside a paler sign (seaborn.pydata.org).
+      (!invert && !backdrop && n > 0 && transparentFrac >= 0.6 && darkColored >= 0.3 * n && w >= 2.5 * h);
     return { transparentFrac, avgL, avgC, darkFrac, invert, backdrop, darkInk, lightFrac: n ? light / n : 0 };
   }
 
@@ -5930,7 +5954,8 @@
    * so such icons still go through the normal dark-glyph check.
    */
   function keepsSiteFilter(filter) {
-    const f = String(filter || '').trim().toLowerCase();
+    // saturate(1) and the like change nothing (toasttab.com's dark logos).
+    const f = String(filter || '').toLowerCase().replace(/saturate\((1|100%)\)|(sepia|invert|hue-rotate)\(0(%|deg)?\)/g, '').trim();
     if (!f || f === 'none') return false;
     if (/url\(|hue-rotate|sepia|saturate|drop-shadow|invert/.test(f)) return true;
     const m = f.match(/brightness\(\s*([0-9.]+)(%?)/);
@@ -6456,6 +6481,14 @@
     if ((cls.darkInk || cls.backdrop || cls.invert) && recolorFlagLogo(doc, img, img, 0, 0, data)) return 'recolored';
     if (cls.darkInk && recolorIcon(doc, img, img, 0, 0, { pixels: liftDarkInkPixels })) return 'recolored';
     if (siteFilter && !cls.backdrop && !cls.invert && liftGrayLogo(doc, img, siteFilter, data, w, h)) return 'checked';
+    if (themed && doc.defaultView && !cls.invert && !cls.backdrop && cls.transparentFrac === 0) {
+      const paper = tintedPaper(data, w, h, originalParentBg(themed, doc.defaultView, img));
+      if (paper) {
+        const big = readAtMost(doc, img, FLAT_LONG);
+        whitenPaper(big.data, paper);
+        if (isFlatWhiteLogo(big.data, big.width, big.height, TINT_EDGE_SHARE) && recolorIcon(doc, img, img, 0, 0, { clearWhite: true, paper })) return 'recolored';
+      }
+    }
     if (textShaped && !cls.invert) {
       // A long wordmark on white paper (museivaticani.va, 438x58).
       if (r.height < 64 && !cls.backdrop && isFlatWhite(doc, img, data, w, h) && recolorIcon(doc, img, img, 0, 0, { clearWhite: true })) return 'recolored';
@@ -6714,9 +6747,9 @@
   const FLAT_WHITE = 245;
   const FLAT_EDGE_SHARE = 0.75; // the letters may touch the edge of a tightly cut picture (nordsee.com, 4.194)
   const PAPER_INK_L = 0.45; // ink made for white paper: a dark brand color is lifted too once the paper is gone
-  function isFlatWhiteLogo(data, w, h) {
+  function isFlatWhiteLogo(data, w, h, edge = FLAT_EDGE_SHARE) {
     const total = w * h;
-    if (!total || !isWhiteBoxPixels(data, w, h, FLAT_EDGE_SHARE)) return false;
+    if (!total || !isWhiteBoxPixels(data, w, h, edge)) return false;
     const counts = new Map();
     let opaque = 0;
     let white = 0;
@@ -6738,6 +6771,30 @@
     return top >= 0.92 * opaque;
   }
 
+  /**
+   * Pure: the pale color, not white, a logo's file is filled with to match the page it was drawn for
+   * (gnupg.org's on its lavender page): most of its edge has it. Null when there is none.
+   */
+  const TINT_EDGE_SHARE = 0.5; // the page's very color says enough; the sign may stand on the edge
+  function tintedPaper(data, w, h, ground) {
+    if (!ground || Math.min(ground.r, ground.g, ground.b) < 200 || Math.min(ground.r, ground.g, ground.b) >= FLAT_WHITE) return null;
+    let n = 0;
+    let same = 0;
+    const at = (x, y) => {
+      const i = (y * w + x) * 4;
+      n++;
+      if (data[i + 3] >= 250 && Math.abs(data[i] - ground.r) <= 6 && Math.abs(data[i + 1] - ground.g) <= 6 && Math.abs(data[i + 2] - ground.b) <= 6) same++;
+    };
+    for (let x = 0; x < w; x++) { at(x, 0); at(x, h - 1); }
+    for (let y = 1; y < h - 1; y++) { at(0, y); at(w - 1, y); }
+    return n > 0 && same / n >= TINT_EDGE_SHARE ? ground : null;
+  }
+  /** Pure: the picture as if its paper were white. In place. */
+  function whitenPaper(data, paper) {
+    const k = [255 / (paper.r - 2), 255 / (paper.g - 2), 255 / (paper.b - 2)];
+    for (let i = 0; i < data.length; i += 4) for (let j = 0; j < 3; j++) data[i + j] = Math.min(255, Math.round(data[i + j] * k[j]));
+  }
+
   const FLAT_LONG = 400;
   /** The same for a picture read shrunk to w x h: there the soft edges of its letters look like many colors, so one on white paper is read again larger. */
   function isFlatWhite(doc, src, data, w, h) {
@@ -6745,16 +6802,22 @@
     const nw = src.naturalWidth || src.width;
     const nh = src.naturalHeight || src.height;
     const k = Math.min(1, FLAT_LONG / Math.max(nw, nh));
-    const bw = Math.round(nw * k);
-    const bh = Math.round(nh * k);
-    if (!(bw > w * 1.5) || !bh || !isWhiteBoxPixels(data, w, h, FLAT_EDGE_SHARE / 2)) return false;
+    if (!(Math.round(nw * k) > w * 1.5) || !Math.round(nh * k) || !isWhiteBoxPixels(data, w, h, FLAT_EDGE_SHARE / 2)) return false;
+    const big = readAtMost(doc, src, FLAT_LONG);
+    return isFlatWhiteLogo(big.data, big.width, big.height);
+  }
+  /** The pixels of a readable picture, its longer side at most `long`. */
+  function readAtMost(doc, src, long) {
+    const nw = src.naturalWidth || src.width;
+    const nh = src.naturalHeight || src.height;
+    const k = Math.min(1, long / Math.max(nw, nh));
     const c = doc.createElement('canvas');
-    c.width = bw;
-    c.height = bh;
+    c.width = Math.max(1, Math.round(nw * k));
+    c.height = Math.max(1, Math.round(nh * k));
     const ctx = c.getContext('2d', { willReadFrequently: true });
-    const b = svgRect(doc, src, nw, nh, bw, bh);
+    const b = svgRect(doc, src, nw, nh, c.width, c.height);
     ctx.drawImage(src, b[0], b[1], b[2], b[3]);
-    return isFlatWhiteLogo(ctx.getImageData(0, 0, bw, bh).data, bw, bh);
+    return ctx.getImageData(0, 0, c.width, c.height);
   }
 
   /**
@@ -6886,6 +6949,7 @@
       const b = svgRect(doc, source, nw, nh, w, h);
       ctx.drawImage(source, b[0], b[1], b[2], b[3]);
       const id = ctx.getImageData(0, 0, w, h);
+      if (opts && opts.paper) whitenPaper(id.data, opts.paper);
       if (opts && opts.pixels) {
         if (!opts.pixels(id.data, w, h)) return false;
       } else recolorIconPixels(opts && opts.clearWhite ? unmixWhite(id.data, w, h) : id.data, opts && opts.clearWhite ? opts : { ...opts, keep: colorMarkMask(id.data, w, h) });
@@ -8313,7 +8377,8 @@
       }, ms);
     }
   }
-  const BG_LOGO_SEL = 'a, [class*="logo" i], [id*="logo" i]';
+  // The empty box in a link: the logo is drawn on it, not on the link (ziglang.org's <span id="header-image">).
+  const BG_LOGO_SEL = 'a, a > :only-child:empty, [class*="logo" i], [id*="logo" i]';
   const BG_ICON_SEL = '[class*="icon" i]:not(a):not(svg):not(img)';
   /** Look at the elements a theme pass has just found a background picture on, without waiting for the next scan. */
   function queueBgLogos(doc, win) {
@@ -8944,7 +9009,7 @@
 
   const api = {
     addsCanvas, isUnderTitle, shadowOf, invertedLogo, isFaintDecor, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isBandedField, brightGradient, maskedAway, lightenInlineSvg, isMeterFill, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    glyphOnSvgShape, isNightGradient, tintedPaper, whitenPaper, isFlatWhiteLogo, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 
