@@ -1741,7 +1741,8 @@
             // A nearly solid color is seen mixed with its ground: on adevarul.ro's bar at 90% white passes, on the color alone black won.
             // So is a weak one: the gray at 20% behind g4media.ro's comments left their dates at 4.3:1.
             if (mp && mp.a > 0 && !iconBar) {
-              if (bgEff && mp.a < 1 && (mp.a >= 0.85 || mp.a <= 0.5)) bgEff = Object.assign({}, bgEff, blendStack(bgEff, mp, 'normal'));
+              // And one in between, unless a picture shows through (umami.is: blue cells at 58% had black numbers at 2.1:1).
+              if (bgEff && mp.a < 1 && (mp.a >= 0.85 || mp.a <= 0.5 || !overPicture(st, win, el))) bgEff = Object.assign({}, bgEff, blendStack(bgEff, mp, 'normal'));
               else if (mp.a > 0.5) bgEff = mp;
             }
           }

@@ -838,6 +838,7 @@
   "pcworld.com": {"status":"ok","date":"2026-12-27"},
   "peles.ro": {"status":"ok","date":"2026-12-27"},
   "pelikan.com": {"status":"ok","date":"2026-12-26"},
+  "pendo.io": {"status":"defect","date":"2026-12-29"},
   "penny.ro": {"status":"ok","date":"2026-12-27"},
   "perl.org": {"status":"ok","date":"2026-12-15"},
   "petzl.com": {"status":"defect","date":"2026-12-26"},
