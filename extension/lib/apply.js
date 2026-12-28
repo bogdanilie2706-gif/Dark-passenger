@@ -603,7 +603,16 @@
     for (const [root, mo] of a.shadowMos) mo.observe(root, observeOpts());
   }
 
-  /** Remember an open shadow root; when the observer runs, watch it too (own observer, same callback). */
+  /**
+   * The element's shadow root, a closed one too: Firefox shows those to add-ons only (the cookie box of brex.com,
+   * datadoghq.com and gocardless.com stayed white, 4.49). Unit-tested.
+   */
+  function shadowOf(el) {
+    const sr = el.openOrClosedShadowRoot;
+    return (sr === undefined ? el.shadowRoot : sr) || null;
+  }
+
+  /** Remember a shadow root; when the observer runs, watch it too (own observer, same callback). */
   function registerShadow(doc, sr) {
     getState(doc).shadowRoots.add(sr);
     const a = active;
@@ -619,15 +628,15 @@
   }
 
   /**
-   * Append the content of open shadow roots (recursively) after the given elements.
+   * Append the content of shadow roots (recursively) after the given elements.
    * Roots seen for the first time are registered (and observed); known ones are not re-queued.
    */
   function withShadows(doc, list) {
     const st = getState(doc);
     const out = list.slice();
     for (let i = 0; i < out.length; i++) {
-      const sr = out[i].shadowRoot;
-      if (!sr && st.hosts.size < HOSTS_MAX && /-/.test(out[i].localName || '') && !st.hosts.has(out[i])) {
+      const sr = shadowOf(out[i]);
+      if (!sr && st.hosts.size < HOSTS_MAX && mayHostLater(out[i]) && !st.hosts.has(out[i])) {
         st.hosts.add(out[i]);
         if (active && active.doc === doc) watchHosts(active, true);
       }
@@ -642,11 +651,16 @@
   // change (bcr.ro's cookie dialog stayed white, 4.133): look again a few times, less and less often.
   const HOSTS_MAX = 500;
   const HOST_CHECK_MS = [300, 700, 1500, 3000, 6000, 12000];
-  /** The hosts that have an open root by now; those and the removed ones leave the set. Unit-tested. */
+  /** A component, or an empty box a script put beside the page's content, the usual place of a cookie box. */
+  function mayHostLater(el) {
+    if (/-/.test(el.localName || '')) return true;
+    return el.localName === 'div' && !el.firstChild && !!el.parentElement && /^(html|body)$/.test(el.parentElement.localName);
+  }
+  /** The hosts that have a root by now; those and the removed ones leave the set. Unit-tested. */
   function lateShadowHosts(hosts) {
     const found = [];
     for (const el of Array.from(hosts)) {
-      if (el.isConnected && !el.shadowRoot) continue;
+      if (el.isConnected && !shadowOf(el)) continue;
       hosts.delete(el);
       if (el.isConnected) found.push(el);
     }
@@ -1719,7 +1733,9 @@
               // transparency: the tint over italiarail.com's hero photo had become a solid color.
               const own = Color.parse(bgCss);
               const anchor = role === 'bg' && own && own.a > 0.5 ? evenGradientAnchor(img, own) : null;
-              const anchorOut = anchor ? Color.parse(mapCached('bg', bgCss, own, null).css) : null;
+              // The written color, not the mapped one: a raised button (gocardless.com's "Get started") had vanished under its gradient.
+              const put = anchor && writes.find((w) => w[0] === 'background-color');
+              const anchorOut = anchor ? (put && Color.parse(put[1])) || Color.parse(mapCached('bg', bgCss, own, null).css) : null;
               const mapped = Color.replaceColors(img, (css) => {
                 const c = Color.parse(css);
                 if (!c) return css;
@@ -2059,7 +2075,7 @@
           if (/^(object|embed)$/.test(name) && /svg/i.test((el.getAttribute('type') || '') + (el.getAttribute('data') || el.getAttribute('src') || '')) &&
             Color.rgbToOklch(originalParentBg(st, win, el)).l < 0.6) writes.push(['color-scheme', 'light']);
           if (writes.length) { jobs.push([el, writes, hasTransition(cs) ? motionOnly(cs.transitionProperty) : ""]); jobOf.set(el, writes); }
-          const into = up && up.shadowRoot; // not pEl0: that is the host for its inner elements too
+          const into = up && shadowOf(up); // not pEl0: that is the host for its inner elements too
           if (into && forcesSlotted(into)) {
             const cw = writes.find((w) => w[0] === 'color');
             if (cw) pseudoJobs.push([el, '::slotted', [['color', cw[1]]]]);
@@ -2271,7 +2287,7 @@
         }
         pseudoOverrides += decls.length;
         const rn = el.getRootNode ? el.getRootNode() : null;
-        const box = pseudo === '::slotted' ? el.parentElement && el.parentElement.shadowRoot : shadowHost(rn) ? rn : html; // document styles don't reach into shadow trees
+        const box = pseudo === '::slotted' ? el.parentElement && shadowOf(el.parentElement) : shadowHost(rn) ? rn : html; // document styles don't reach into shadow trees
         if (box && !(box === html ? doc : box).getElementById(PSEUDO_STYLE_ID)) {
           const ps = doc.createElement('style');
           ps.id = PSEUDO_STYLE_ID;
@@ -2497,7 +2513,7 @@
     const roots = [doc];
     for (let i = 0; i < roots.length; i++) {
       for (const el of roots[i].querySelectorAll('*')) {
-        const sr = el.openOrClosedShadowRoot || el.shadowRoot;
+        const sr = shadowOf(el);
         if (sr) roots.push(sr);
       }
       cleanRoot(roots[i]);
@@ -3230,7 +3246,7 @@
   /** Is el's color only inherited? (no index, a shadow tree, a browser default, an attribute or own inline color: no) */
   function colorOnlyInherited(idx, el) {
     if (!idx || !el.matches || UA_COLOR_TAGS.has(el.localName) || (el.namespaceURI !== 'http://www.w3.org/1999/xhtml' && el.namespaceURI !== SVG_NS)) return false;
-    if (el.shadowRoot || (el.getRootNode && shadowHost(el.getRootNode())) || el.hasAttribute('color') || el.hasAttribute('popover')) return false;
+    if (shadowOf(el) || (el.getRootNode && shadowHost(el.getRootNode())) || el.hasAttribute('color') || el.hasAttribute('popover')) return false;
     if (el.hasAttribute('style') && el.style && el.style.getPropertyValue('color')) return false;
     return !mayHavePseudoBox(idx, el); // same lookup: selectors by subject, tested with matches()
   }
@@ -4566,6 +4582,18 @@
   }
 
   /**
+   * Pure: is a vivid dark shape the ground of a flag with white and colored bands across it (the round Union Jack of
+   * gocardless.com turned pale blue)? The bands reach from edge to edge both ways, or beyond.
+   */
+  function isBandedField(o, rect, later) {
+    if (!(o.l < SVG_GLYPH_MAX_L) || o.c < SVG_BACKDROP_C || !(rect.width > 0 && rect.height > 0)) return false;
+    const across = later.filter((s) => s.rect.left <= rect.left + 1 && s.rect.top <= rect.top + 1 &&
+      s.rect.left + s.rect.width >= rect.left + rect.width - 1 && s.rect.top + s.rect.height >= rect.top + rect.height - 1);
+    return across.some((s) => s.L >= 0.95 && s.C < SVG_BACKDROP_C) &&
+      across.some((s) => s.C >= SVG_BACKDROP_C && Math.abs(((s.h - o.h + 540) % 360) - 180) > 40);
+  }
+
+  /**
    * Pure: a short thin bar (w x h px), dark on a light surface or light on a dark one (leeds.ac.uk's white menu
    * arrows): a stroke of an icon such as a menu button (4.92).
    */
@@ -4829,7 +4857,7 @@
         if (fills.length === 1 && f.a > 0.9 && o.l >= 0.97 && fillsDrawing(s.getBoundingClientRect(), svg.getBoundingClientRect())) paper = s;
         if (o.l < SVG_BACKDROP_L && o.c < SVG_BACKDROP_C) continue;
         const sym = s.closest('symbol');
-        shapes.push({ node: s, rect: s.getBoundingClientRect(), L: o.l, C: o.c, rgb: f, sym,
+        shapes.push({ node: s, rect: s.getBoundingClientRect(), L: o.l, C: o.c, h: o.h, rgb: f, sym,
           full: !!sym && s.localName === 'rect' && coversViewBox(s.getAttribute('width'), s.getAttribute('height'), sym.getAttribute('viewBox')) });
       }
       // Document order of everything in the picture, so "drawn before the glyph" is a number compare
@@ -4877,6 +4905,8 @@
     const at = info.order.get(el);
     if (el.localName === 'rect' && at !== undefined &&
       isFlagField(Color.rgbToOklch(c), el.getBoundingClientRect(), info.shapes.filter((s) => info.order.get(s.node) > at))) return true;
+    if (at !== undefined && // any outline: this disc is written in curves
+      isBandedField(Color.rgbToOklch(c), el.getBoundingClientRect(), info.shapes.filter((s) => info.order.get(s.node) > at))) return true;
     const before = info.shapes.filter((s) => s.node !== el && !sameInk(s.rgb, c) &&
       (at !== undefined && info.order.has(s.node) ? info.order.get(s.node) < at : !!(s.node.compareDocumentPosition(el) & 4)));
     // Inside a <symbol> nothing has a size (it is drawn only through <use>): a backdrop rect that
@@ -8326,7 +8356,10 @@
     scheduleFlush();
   }
   function isLogoNamed(el) {
-    return /logo/i.test(`${el.id} ${el.getAttribute('class') || ''}`);
+    if (/logo/i.test(`${el.id} ${el.getAttribute('class') || ''}`)) return true;
+    // Framer's class names say nothing: the name of the layer does, or the link home around it (gocardless.com).
+    const a = el.closest && el.closest('a, [data-framer-name]');
+    return !!a && (/\blogo\b/i.test(a.getAttribute('data-framer-name') || '') || (a.localName === 'a' && /\b(logo|home ?page)\b/i.test(a.getAttribute('aria-label') || '')));
   }
   const TICK_GROUP_MAX = 40;
   /** What may look different after this checkbox or radio button was used: its surroundings, for a radio those of its whole group. */
@@ -8803,7 +8836,7 @@
   }
 
   const api = {
-    addsCanvas, isUnderTitle, invertedLogo, isFaintDecor, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addsCanvas, isUnderTitle, shadowOf, invertedLogo, isFaintDecor, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isBandedField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };

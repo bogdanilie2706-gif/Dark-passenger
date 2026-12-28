@@ -35,3 +35,13 @@ test('flagMask: the EU flag inside a logo file keeps its colors; a blue bar, a s
   assert.strictEqual(flagMask(draw(0), w, h), null);
   assert.strictEqual(flagMask(draw(2), w, h), null);
 });
+
+test('isBandedField: the blue ground of a Union Jack stays blue; a logo with a white sign does not count (4.49)', () => {
+  const { isBandedField } = require('../lib/apply.js');
+  const disc = rect(0, 0, 28, 28);
+  const white = { rect: rect(-15, 0, 58, 28.5), L: 1, C: 0, h: 0 }, red = { rect: rect(-15, 0, 58, 28.5), L: 0.52, C: 0.2, h: 23 };
+  assert.strictEqual(isBandedField(blue, disc, [white, red]), true);
+  assert.strictEqual(isBandedField(blue, disc, [white]), false, 'one color');
+  assert.strictEqual(isBandedField(blue, disc, [{ ...white, rect: rect(5, 5, 18, 18) }, red]), false, 'a sign on it');
+  assert.strictEqual(isBandedField({ l: 0.2, c: 0.01, h: 0 }, disc, [white, red]), false, 'black ink');
+});

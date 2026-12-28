@@ -218,3 +218,11 @@ test('besideBody: boxes put beside <body> are found (mayoclinic.org)', () => {
   const html = { children: [node('head', [node('style')]), node('style'), node('body', [node('div')]), box, node('script')] };
   assert.deepStrictEqual(A.besideBody(html), [box]);
 });
+
+test('shadowOf: a closed root is found where the browser shows it to add-ons', () => {
+  const open = {}, closed = {};
+  assert.strictEqual(A.shadowOf({ shadowRoot: open }), open);
+  assert.strictEqual(A.shadowOf({ shadowRoot: null, openOrClosedShadowRoot: closed }), closed);
+  assert.strictEqual(A.shadowOf({ shadowRoot: null, openOrClosedShadowRoot: null }), null);
+  assert.strictEqual(A.shadowOf({ shadowRoot: null }), null);
+});
