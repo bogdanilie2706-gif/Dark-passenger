@@ -990,3 +990,7 @@ test('pseudoCrop: a part of a sheet drawn at a px width (sportvision.ro heart, 4
   assert.deepStrictEqual(A.pseudoCrop(cs, 48), { x: 210, y: 0, w: 25, h: 30, sheetW: 393 });
   assert.strictEqual(A.pseudoCrop({ ...cs, width: '60px' }, 48), null);
 });
+
+test('pictureInSvg: a copy is drawn where the <image> was (planetscale.com, 4.210)', () => {
+  assert.deepStrictEqual(A.pictureInSvg({ left: 774, top: 588 }, { left: 774, top: 586.15, width: 172, height: 39 }), { pos: '0px -1.85px', size: '172px 39px' });
+});
