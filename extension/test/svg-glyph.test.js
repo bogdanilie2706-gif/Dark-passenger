@@ -270,3 +270,12 @@ test('isFaintDecor: a big light gray pattern on a white page is not ink (prometh
   assert.strictEqual(A.isFaintDecor(g(243), g(255), { width: 24, height: 24 }), false);
   assert.strictEqual(A.isFaintDecor(g(243), g(30), box), false);
 });
+
+test('isLoneSign: the only black shape of a drawing on a light page (4.49)', () => {
+  const el = (n) => ({ ownerSVGElement: { querySelectorAll: () => ({ length: n }) } });
+  const c = (v) => ({ r: v, g: v, b: v, a: 1 });
+  assert.strictEqual(A.isLoneSign(el(1), c(0), c(25), c(250)), true);
+  assert.strictEqual(A.isLoneSign(el(4), c(0), c(25), c(250)), false);
+  assert.strictEqual(A.isLoneSign(el(1), c(230), c(25), c(250)), false);
+  assert.strictEqual(A.isLoneSign(el(1), c(0), c(25), c(30)), false);
+});

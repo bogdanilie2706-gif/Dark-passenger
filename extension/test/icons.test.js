@@ -972,3 +972,15 @@ test('isNightGradient: dark lights on a dark color stay, light or middle ones do
   assert.strictEqual(A.isNightGradient('linear-gradient(rgb(2, 75, 21), rgb(200, 220, 230))', own), false);
   assert.strictEqual(A.isNightGradient('linear-gradient(rgb(2, 75, 21), rgb(2, 20, 21))', { r: 255, g: 255, b: 255, a: 1 }), false);
 });
+
+test('isInkDrawing: a big drawing of black lines, not one with gray or colored fields (4.49)', () => {
+  const make = (c, every) => {
+    const d = new Uint8ClampedArray(60 * 45 * 4);
+    for (let i = 0; i < 60 * 45; i++) if (i % every === 0) d.set([...c, 255], i * 4);
+    return d;
+  };
+  assert.strictEqual(A.isInkDrawing(make([0, 0, 0], 5), 60, 45), true);
+  assert.strictEqual(A.isInkDrawing(make([20, 40, 120], 5), 60, 45), false);
+  assert.strictEqual(A.isInkDrawing(make([130, 130, 130], 5), 60, 45), false);
+  assert.strictEqual(A.isInkDrawing(make([0, 0, 0], 1), 60, 45), false);
+});
