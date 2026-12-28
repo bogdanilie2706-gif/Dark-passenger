@@ -12,8 +12,20 @@
     return pct ? (v * scale) / 100 : v;
   }
 
+  // A page has few colors, asked for on every element: remembered (4.104). Callers get their own copy.
+  const PARSED_MAX = 2000;
+  const parsed = new Map();
   function parse(str) {
     if (typeof str !== 'string') return null;
+    let c = parsed.get(str);
+    if (c === undefined) {
+      if (parsed.size >= PARSED_MAX) parsed.clear();
+      parsed.set(str, (c = parseNew(str)));
+    }
+    return c && { r: c.r, g: c.g, b: c.b, a: c.a };
+  }
+
+  function parseNew(str) {
     const s = str.trim().toLowerCase();
     if (s === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
     let m = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(s);

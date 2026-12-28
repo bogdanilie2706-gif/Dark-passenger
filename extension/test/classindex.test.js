@@ -185,7 +185,7 @@ test('colorRuleIndex / colorOnlyInherited: elements no color rule can reach only
   assert.strictEqual(A.colorOnlyInherited(idx, el('span', [], () => false)), true);
   assert.strictEqual(A.colorOnlyInherited(idx, el('p', ['lead'], (s) => s === 'p.lead' || s === '.x *')), false);
   assert.strictEqual(A.colorOnlyInherited(idx, el('a', [], () => false)), false); // browser link color
-  assert.strictEqual(A.colorOnlyInherited(idx, el('span', [], () => false, { style: { getPropertyValue: (p) => (p === 'color' ? 'red' : '') } })), false);
+  assert.strictEqual(A.colorOnlyInherited(idx, el('span', [], () => false, { hasAttribute: (n) => n === 'style', style: { getPropertyValue: (p) => (p === 'color' ? 'red' : '') } })), false);
   assert.strictEqual(A.colorOnlyInherited(null, el('span', [], () => false)), false);
 });
 

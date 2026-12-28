@@ -11,6 +11,7 @@
   const NONE = '__none__';
   // mask and clipPath contents are shapes, not paint: their luminance cuts holes (stripe's knockout Sign in, 4.48).
   const SKIP_SEL = 'img, video, picture, canvas, iframe, svg image, mask, clipPath, head, script, style, noscript, link, meta, template, source, track';
+  const SKIP_NAMES = new Set(SKIP_SEL.split(', ')); // the same by name, when the parent is known to be outside (`svg image` is asked apart)
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const NOT_PAINTED = 'mask, clipPath';
   const NO_PAINT = new Set(['link', 'script', 'meta', 'title', 'base', 'template']);
@@ -875,10 +876,12 @@
       for (const q of up) q.setAttribute(READ_ATTR, '');
       return true;
     };
+    const out = new Set(); // known to be out: no need to ask the page about each parent again (4.104)
     const leave = (el) => {
       const p = el === html ? null : parentOf(el);
-      if (p && !outOrHidden(p)) all = false;
-      else if (!el.hasAttribute(READ_ATTR)) el.setAttribute(READ_ATTR, '');
+      if (p && !out.has(p) && !outOrHidden(p)) { all = false; return; }
+      out.add(el);
+      if (!el.hasAttribute(READ_ATTR)) el.setAttribute(READ_ATTR, '');
     };
     for (const el of elements) if (el.isConnected && el.hasAttribute) leave(el);
     // A button is read together with its content, which may be in the next batch.
@@ -1395,13 +1398,18 @@
       // write, also starts those movements with the page's own timing.
       const frozen = new Map(); // element -> its own inline transition-property, or null
       const motion = new Map();
+      // Every DOM call of a content script crosses into the page (3-6 us): a page of 8000 elements feels each one (4.104).
+      const seenBefore = []; // had marks of ours, or a copy of such an element
       for (const el of elements) {
+        const mine = st.written.has(el);
+        const copy = !mine && isCopy(el);
+        if (mine || copy || marked.has(el)) seenBefore.push(el);
         // Read before but never written (mailchimp.com's see-through bar): a class that gives it a
         // background fades that in, and the read would get the first, still see-through value (4.116).
-        if (!st.written.has(el) && !isCopy(el) && !(st.origBg.has(el) && hasTransition(win.getComputedStyle(el)))) continue;
+        if (!mine && !copy && !(st.origBg.has(el) && hasTransition(win.getComputedStyle(el)))) continue;
         const list = win.getComputedStyle(el).transitionProperty;
         const keep = motionOnly(list);
-        if (st.written.has(el) || isCopy(el) || keep !== list) motion.set(el, keep);
+        if (mine || copy || keep !== list) motion.set(el, keep);
       }
       for (const el of elements) {
         if (!motion.has(el)) continue;
@@ -1434,7 +1442,7 @@
       // throttling, 4.104). The sheet's HOLD_RULE keeps transitions off on held pseudos, so the read
       // gets the page's color, not a transition from ours (airbnb.com round buttons, 4.73).
       const held = [];
-      for (const el of elements) {
+      for (const el of seenBefore) {
         if (!el.isConnected || !el.hasAttribute || !el.hasAttribute('data-dp-id')) continue;
         el.setAttribute('data-dp-hold', el.getAttribute('data-dp-id'));
         el.removeAttribute('data-dp-id');
@@ -1449,9 +1457,11 @@
         const loose = templatePaint(elements, win);
         for (const el of elements) {
           if (!el.isConnected) continue;
+          const up = el.parentElement;
+          const name = el.localName;
           if (el.closest) {
             // Its parent was checked in this pass: only the element itself is left to test.
-            if (el.parentElement && notSkipped.has(el.parentElement) ? el.matches(SKIP_SEL) : el.closest(SKIP_SEL)) continue;
+            if (up && notSkipped.has(up) ? SKIP_NAMES.has(name) || (name === 'image' && el.closest('svg')) : el.closest(SKIP_SEL)) continue;
             notSkipped.add(el);
           }
           const cs = win.getComputedStyle(el);
@@ -1478,13 +1488,14 @@
           }
           st.origBgCss.set(el, bgCss);
           // Inside a kept bright button: keep everything (label, icon, ripple) as the site made it.
-          const pEl0 = parentOf(el);
+          const pEl0 = up || parentOf(el);
+          const isSvg = el.namespaceURI === SVG_NS;
           if (pEl0 && st.keptCta.has(pEl0)) {
             st.keptCta.add(el);
             st.effBg.set(el, st.effBg.get(pEl0));
             continue;
           }
-          let bgEff = parentBg(st, win, el, map, defaultBg);
+          let bgEff = pEl0 && st.effBg.has(pEl0) ? st.effBg.get(pEl0) : parentBg(st, win, el, map, defaultBg);
           const around = bgEff; // the ground the element stands on
           const writes = [];
           let onHighlight = false;
@@ -1497,7 +1508,7 @@
           if (el !== html && el !== body && vw && vh) {
             // The button color may be painted by a ::before/::after under the label (duolingo, 4.54).
             let ctaBg = bg && bg.a > 0 ? bg : null;
-            if (!ctaBg && el.firstChild && (el.localName === 'a' || el.localName === 'button' || el.getAttribute('role') === 'button') && mayHavePseudoBox(pIdx, el)) {
+            if (!ctaBg && el.firstChild && (name === 'a' || name === 'button' || el.getAttribute('role') === 'button') && mayHavePseudoBox(pIdx, el)) {
               for (const pseudo of ['::before', '::after']) {
                 const ps = win.getComputedStyle(el, pseudo);
                 const pb = ps.content && ps.content !== 'none' && ps.content !== 'normal' &&
@@ -1598,7 +1609,7 @@
             }
             const knob = iconBar;
             // A strong face on a span inside a button (ikea.com's "Accept all") is the button, not a highlight.
-            const btnFace = knob || !!el.parentElement && isButtonEl(el.parentElement) && Color.contrast(bg, originalParentBg(st, win, el)) >= PLAIN_BTN_LIGHT_CONTRAST;
+            const btnFace = knob || !!up && isButtonEl(up) && Color.contrast(bg, originalParentBg(st, win, el)) >= PLAIN_BTN_LIGHT_CONTRAST;
             if (el !== html && el !== body && !btnFace && /^inline/.test(cs.display) && isTextHighlight({
               tag: el.localName, display: cs.display, textLength: (el.textContent || '').trim().length,
               ownBg: bg, parentBg: originalParentBg(st, win, el), ink: Color.parse(st.textColor.get(el) || cs.color),
@@ -1833,7 +1844,7 @@
 
           // Long paragraph text gets a higher contrast target (owner decision Q6); children that
           // inherit the color inherit the flag, so a paragraph is never two-toned.
-          const pEl = parentOf(el);
+          const pEl = pEl0;
           const colorCss = originalTextColor(st, win, pEl, cs.color, (css) => (ownWhite || (ownWhite = ownColored(win, cIdx, elements, css))).has(el));
           const inherits = pEl && st.textColor.get(pEl) === colorCss;
           const isBody = isBodyText(el, cs) || (inherits && st.bodyText.get(pEl) === true) || isInlineBodyLink(el, cs, !!pEl && st.bodyText.get(pEl) === true);
@@ -1905,15 +1916,15 @@
               writes.push(['text-shadow', HALO]);
             }
           }
-          if (el.namespaceURI === SVG_NS && !offPhoto && iconOnMedia(el)) {
+          if (isSvg && !offPhoto && iconOnMedia(el)) {
             for (const prop of ['fill', 'stroke']) if (Color.parse(cs[prop])) writes.push([prop, cs[prop]]);
-          } else if (el.namespaceURI === SVG_NS) {
+          } else if (isSvg) {
             // Big filled shapes are scenery (joshwcomeau's clouds blend into the white page below):
             // map their fill like a background so they stay continuous with it (4.23). Icons and
             // glyphs keep the text mapping.
             const from = loose.get(el) || {}; // paint that comes from where the symbol is used
             let shape = false;
-            if (/^(path|rect|circle|ellipse|polygon)$/.test(el.localName || '')) {
+            if (/^(path|rect|circle|ellipse|polygon)$/.test(name || '')) {
               const r = el.getBoundingClientRect();
               shape = r.width * r.height >= SVG_SCENERY_AREA * (vw || 1280) * (win.innerHeight || 800);
             }
@@ -1951,7 +1962,7 @@
             if (marker) writes.push(['stroke', mapCached('bg', cs.stroke, Color.parse(cs.stroke), null).css]);
             else if (!from.stroke) addText('stroke', cs.stroke);
             for (const [name, css] of usePaintVars(el, cs)) addText(name, css);
-            const lit = el.localName === 'use' && cs.filter === 'none' && bgEff && Color.rgbToOklch(bgEff).l < 0.5 && darkSpriteUse(doc, st, el);
+            const lit = name === 'use' && cs.filter === 'none' && bgEff && Color.rgbToOklch(bgEff).l < 0.5 && darkSpriteUse(doc, st, el);
             if (lit) writes.push(['filter', lit]);
           }
           // Darkening blend modes make light-on-dark content vanish (stripe's "Global GDP" eyebrow and
@@ -1960,7 +1971,7 @@
           const blend = DARK_BLEND[blendMode];
           if (blend && !isBlendOverlay(el)) writes.push(['mix-blend-mode', blend]);
           // Letters or a picture box that a filter paints dark (rte.ie's weather, brightness(0)): our color never shows.
-          if (!el.firstElementChild && el.namespaceURI !== SVG_NS && el.localName !== 'img' && bgEff && Color.rgbToOklch(bgEff).l < 0.5) {
+          if (!el.firstElementChild && !isSvg && name !== 'img' && bgEff && Color.rgbToOklch(bgEff).l < 0.5) {
             const painted = turnPainted(cs.filter);
             const own = painted && Color.parse(st.origBgCss.get(el) || cs.backgroundColor);
             if (painted && !(own && own.a > 0) && !onDarkGround(st, win, el)) writes.push(['filter', painted]);
@@ -2005,7 +2016,8 @@
           }
           // Outlines were never themed: wikipedia.org masks a line behind its language button with a
           // 16px white outline (a white frame on the dark page). Thick ones are a fill, thin ones a border.
-          const oRole = outlineRole(cs.outlineStyle, cs.outlineWidth);
+          const oStyle = cs.outlineStyle;
+          const oRole = oStyle !== 'none' && outlineRole(oStyle, cs.outlineWidth);
           if (oRole) {
             const oc = Color.parse(cs.outlineColor);
             if (oc && oc.a > 0) {
@@ -2037,10 +2049,10 @@
           if (el === body && st.canvasClear === 'light') writes.push(['color-scheme', 'dark']); // fields and scrollbars
           // An SVG file in an <object> is a light document: on our dark page the browser puts white paper under it.
           // Made for a dark bar (gsmarena.com's white logo), it stays see-through.
-          if (/^(object|embed)$/.test(el.localName) && /svg/i.test((el.getAttribute('type') || '') + (el.getAttribute('data') || el.getAttribute('src') || '')) &&
+          if (/^(object|embed)$/.test(name) && /svg/i.test((el.getAttribute('type') || '') + (el.getAttribute('data') || el.getAttribute('src') || '')) &&
             Color.rgbToOklch(originalParentBg(st, win, el)).l < 0.6) writes.push(['color-scheme', 'light']);
           if (writes.length) { jobs.push([el, writes, hasTransition(cs) ? motionOnly(cs.transitionProperty) : ""]); jobOf.set(el, writes); }
-          const into = el.parentElement && el.parentElement.shadowRoot; // not pEl0: that is the host for its inner elements too
+          const into = up && up.shadowRoot; // not pEl0: that is the host for its inner elements too
           if (into && forcesSlotted(into)) {
             const cw = writes.find((w) => w[0] === 'color');
             if (cw) pseudoJobs.push([el, '::slotted', [['color', cw[1]]]]);
@@ -2048,7 +2060,7 @@
           if (STACK_BLENDS.has(blendMode) && el.parentElement && (el.textContent || '').trim()) stacks.push([el, blendMode]);
 
           // SVG elements have no ::before/::after boxes (4.104: duolingo's thousands of SVG nodes).
-          if (el.namespaceURI !== SVG_NS && (hasPseudoId(el) || mayHavePseudoBox(pIdx, el))) for (const pseudo of ['::before', '::after']) {
+          if (!isSvg && (hasPseudoId(el) || mayHavePseudoBox(pIdx, el))) for (const pseudo of ['::before', '::after']) {
             const ps = win.getComputedStyle(el, pseudo);
             const content = ps.content;
             if (!content || content === 'none' || content === 'normal') continue;
@@ -2256,6 +2268,7 @@
 
       // Pass 2: write.
       let overrides = 0;
+      const asWritten = new Map(); // property and value -> how the browser gives it back
       for (const [el, writes, animated] of jobs) {
         markOrig(el);
         // Pass 1 just computed its original (light) colors: with a transition, writing ours would
@@ -2267,14 +2280,19 @@
           st.written.set(el, w);
         }
         let site = st.siteInline.get(el);
+        const { style } = el;
+        const styled = !(style.length === 0); // no inline style of the page to keep
         for (const [prop, value] of writes) {
-          const own = w.has(prop) ? '' : el.style.getPropertyValue(prop);
+          const own = !styled || w.has(prop) ? '' : style.getPropertyValue(prop);
           if (own) {
             if (!site) st.siteInline.set(el, (site = new Map()));
-            site.set(prop, [own, el.style.getPropertyPriority(prop)]);
+            site.set(prop, [own, style.getPropertyPriority(prop)]);
           }
-          el.style.setProperty(prop, value, 'important');
-          w.set(prop, el.style.getPropertyValue(prop));
+          style.setProperty(prop, value, 'important');
+          const key = prop + ':' + value;
+          let back = asWritten.get(key);
+          if (back === undefined) asWritten.set(key, (back = style.getPropertyValue(prop)));
+          w.set(prop, back);
           if (!prop.startsWith('--')) overrides++; // pseudo colors are counted apart
         }
       }
@@ -3199,7 +3217,7 @@
   function colorOnlyInherited(idx, el) {
     if (!idx || !el.matches || UA_COLOR_TAGS.has(el.localName) || (el.namespaceURI !== 'http://www.w3.org/1999/xhtml' && el.namespaceURI !== SVG_NS)) return false;
     if (el.shadowRoot || (el.getRootNode && shadowHost(el.getRootNode())) || el.hasAttribute('color') || el.hasAttribute('popover')) return false;
-    if (el.style && el.style.getPropertyValue('color')) return false;
+    if (el.hasAttribute('style') && el.style && el.style.getPropertyValue('color')) return false;
     return !mayHavePseudoBox(idx, el); // same lookup: selectors by subject, tested with matches()
   }
 
@@ -5199,6 +5217,7 @@
   const CARD_MEDIA_MIN = 96; // px, both sides
 
   function hasOwnText(el) {
+    if (el.firstChild === null) return false;
     for (const n of el.childNodes) if (n.nodeType === 3 && n.textContent.trim()) return true;
     return false;
   }
