@@ -1641,6 +1641,10 @@
               const r = el.getBoundingClientRect();
               if (isInkDot(r.width, r.height, cs.borderTopLeftRadius, bg, Color.parse(cs.color))) {
                 iconBar = inkDot = true;
+              } else if (up && isMeterFill(bg, r, Color.parse(st.origBgCss.get(up) || ''), up.getBoundingClientRect()) && !(up.textContent || '').trim()) {
+                iconBar = true;
+                const t = mapCached('text', bgCss, bg, bgEff);
+                m = { same: t.css === bgCss, css: t.css };
               } else if (r.width > 4 && r.height > 4 && r.width <= 20 && r.height <= 20 && accentFloor(bg, Color.parse(m.css))) {
                 m = { same: false, css: Color.toCss(accentFloor(bg, Color.parse(m.css))) }; // the green dot of "in stock" (orange.ro)
               } else if (r.width > 0 && r.height > 0 && Math.min(r.width, r.height) <= 4) {
@@ -4657,6 +4661,16 @@
     const w = parseFloat(cs.width), h = parseFloat(cs.height);
     if (!(w > 0 && w <= 16 && h > 0 && h <= 16) || !(bg.a > 0.9) || !beside || Color.rgbToOklch(bg).l < 0.9) return false;
     return sameColor(Color.parse(win.getComputedStyle(beside).color), bg);
+  }
+
+  /** Pure: the black part of a bar chart or progress bar on its light track: as dark as the track after it, it said nothing (bun.sh, 4.49). */
+  function isMeterFill(bg, r, track, t) {
+    if (!track || bg.a < 0.9 || track.a < 0.9 || Color.contrast(bg, track) < 7 || Color.luminance(bg) > Color.luminance(track)) return false;
+    const [thick, long] = [Math.min(t.width, t.height), Math.max(t.width, t.height)];
+    if (thick < 3 || thick > 48 || long < 3 * thick) return false;
+    const wide = t.width >= t.height;
+    if (Math.abs(wide ? r.height - t.height : r.width - t.width) > 2) return false; // it may still be growing from 0
+    return r.left >= t.left - 1 && r.top >= t.top - 1 && r.left + r.width <= t.left + t.width + 1 && r.top + r.height <= t.top + t.height + 1;
   }
 
   const MARK_MAX_DROP = 0.2; // as ACCENT_MAX_DROP of theme.js for bigger accent boxes
@@ -8836,7 +8850,7 @@
   }
 
   const api = {
-    addsCanvas, isUnderTitle, shadowOf, invertedLogo, isFaintDecor, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isBandedField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addsCanvas, isUnderTitle, shadowOf, invertedLogo, isFaintDecor, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isBandedField, isMeterFill, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
