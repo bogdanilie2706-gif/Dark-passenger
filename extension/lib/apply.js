@@ -1689,6 +1689,10 @@
           let bgWritten = false;
           const img = cs.backgroundImage;
           if (img && img !== 'none') {
+            if (img.startsWith('url("data:image/svg') && bgEff && Color.rgbToOklch(bgEff).l < 0.5) {
+              const f = invertedLogo(el, win, img);
+              if (f) flips.add(f);
+            }
             const hasUrl = img.includes('url(');
             // The second case: our copy went with the re-read.
             if (hasUrl && (!st.bgPics.has(el) || bgLogoDone.get(el))) { st.bgPics.add(el); st.bgQueue.push(el); }
@@ -2158,7 +2162,14 @@
               const arrow = isCssTriangle(ps) || isCssCorner(ps);
               // One in the color of its own box is the box's tail (kaufland.ro's steps: white arrows beside dark cards).
               const tail = arrow && bg && bg.a > 0.9 && sameColor(c, bg);
-              const m = tail ? mapCached('bg', css, c, null) : arrow || drawnLight(c) ? mapCached('text', css, c, pctx) : mapCached('border', css, c, null);
+              let m = tail ? mapCached('bg', css, c, null) : arrow || drawnLight(c) ? mapCached('text', css, c, pctx) : mapCached('border', css, c, null);
+              // The outline of a button drawn by its ::after (hackerrank.com's "For developers") shows like one of its own.
+              const mp = !tail && !arrow && c.a >= 0.99 && content === '""' && Color.parse(m.css);
+              if (mp) {
+                const ownBox = pbg && pbg.a >= 0.99;
+                const vis = visibleOutline(c, ownBox ? pbg : bg && bg.a >= 0.99 ? bg : originalParentBg(st, win, el), mp, ownBox ? pctx : bgEff);
+                if (vis) m = { same: Color.toCss(vis) === css, css: Color.toCss(vis) };
+              }
               if (!m.same) decls.push([`border-${side}-color`, m.css]);
             }
             if (decls.length || hasPseudoId(el)) pseudoJobs.push([el, pseudo, decls]);
@@ -4377,6 +4388,46 @@
     return null;
   }
 
+  const FLIP_LOGO_LEVELS = 8; // Framer wraps a drawing in many boxes
+  /** The small box without texts that the site inverts around a light inline drawing (mollie.com's white logo, black on the light page, 4.207), or null. */
+  function invertedLogo(el, win, value) {
+    if ((el.textContent || '').trim()) return null;
+    for (let e = el, i = 0; e && i < FLIP_LOGO_LEVELS; e = e.parentElement, i++) {
+      const { filter } = win.getComputedStyle(e);
+      if (filter === 'none') continue;
+      const r = isFullInvert(filter) && !(e.textContent || '').trim() && !e.querySelector('img, video, canvas, svg') && isLightInlineSvg(value) ? e.getBoundingClientRect() : null;
+      return r && r.width <= 480 && r.height <= 160 ? e : null;
+    }
+    return null;
+  }
+
+  const FLIP_STRIP_LEVELS = 12;
+  /**
+   * Light logos that the site turns dark together, with one invert(1) on the strip around them (mollie.com's customers, 4.207):
+   * without it they are right for the dark page. Then each picture is judged as usual.
+   */
+  function dropStripInvert(doc, st, img) {
+    const view = doc.defaultView;
+    let strip = null;
+    for (let e = img.parentElement, i = 0; e && e !== doc.body && i < FLIP_STRIP_LEVELS && !strip; e = e.parentElement, i++) {
+      const { filter } = view.getComputedStyle(e);
+      if (filter === 'none') continue;
+      if (!isFullInvert(filter)) return;
+      strip = e;
+    }
+    if (!strip || (strip.textContent || '').trim() || strip.querySelector('video, canvas, iframe')) return;
+    if (Color.luminance(originalParentBg(st, view, strip)) < 0.5 || onDarkGround(st, view, strip)) return;
+    for (const pic of strip.querySelectorAll('img')) {
+      const r = pic.getBoundingClientRect();
+      if (r.width > 320 || r.height > 120) return; // a photo or a drawing: not a row of logos
+    }
+    withPaused(() => {
+      markOrig(strip);
+      strip.style.setProperty('filter', 'none', 'important');
+      flipped.add(strip);
+    });
+  }
+
   const OWN_BOX_ALPHA = 0.5;
   const OWN_BOX_MAX_TEXTS = 60;
   /** Whether every text inside el sits on a descendant with its own background (color a >= 0.5 or picture). */
@@ -6269,6 +6320,7 @@
     const textShaped = !small && logoFetchAllowed(r.width, r.height) && r.width >= 2 * r.height;
     if (!small && !textShaped && isWaveSize(r, doc.defaultView) && recolorWave(doc, img, r)) return 'recolored';
     if (!small && !textShaped) return pre ? queuePhoto(doc, img, r) : dimWhiteBoxImage(doc, img, r);
+    if (themed && doc.defaultView) dropStripInvert(doc, themed, img);
     const scale = sampleScale(img.naturalWidth, img.naturalHeight);
     const w = Math.max(1, Math.round(img.naturalWidth * scale));
     const h = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -8732,7 +8784,7 @@
   }
 
   const api = {
-    addsCanvas, isUnderTitle, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addsCanvas, isUnderTitle, invertedLogo, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
