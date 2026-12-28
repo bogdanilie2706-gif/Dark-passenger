@@ -994,3 +994,10 @@ test('pseudoCrop: a part of a sheet drawn at a px width (sportvision.ro heart, 4
 test('pictureInSvg: a copy is drawn where the <image> was (planetscale.com, 4.210)', () => {
   assert.deepStrictEqual(A.pictureInSvg({ left: 774, top: 588 }, { left: 774, top: 586.15, width: 172, height: 39 }), { pos: '0px -1.85px', size: '172px 39px' });
 });
+
+test('isTallIcon: a small upright drawing is an icon, a book cover is not (litera.ro, 4.49)', () => {
+  assert.strictEqual(A.isTallIcon(57, 70, 57, 70), true);
+  assert.strictEqual(A.isTallIcon(57, 57, 66, 66), false); // the logo size covers it
+  assert.strictEqual(A.isTallIcon(57, 70, 400, 600), false);
+  assert.strictEqual(A.isTallIcon(120, 160, 120, 160), false);
+});
