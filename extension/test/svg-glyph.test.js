@@ -279,3 +279,12 @@ test('isLoneSign: the only black shape of a drawing on a light page (4.49)', () 
   assert.strictEqual(A.isLoneSign(el(1), c(230), c(25), c(250)), false);
   assert.strictEqual(A.isLoneSign(el(1), c(0), c(25), c(30)), false);
 });
+
+test('drawingOf: the copy inside a <use> is a drawing of its own (planetscale.com, 4.210)', () => {
+  const outer = { localName: 'svg', ownerSVGElement: null };
+  const copy = { localName: 'svg', ownerSVGElement: outer };
+  const root = { host: { localName: 'use' }, firstElementChild: copy };
+  assert.strictEqual(A.drawingOf({ ownerSVGElement: copy, getRootNode: () => root }), copy);
+  assert.strictEqual(A.drawingOf({ ownerSVGElement: copy, getRootNode: () => ({}) }), outer);
+  assert.strictEqual(A.drawingOf({ ownerSVGElement: null }), null);
+});
