@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { maskedAway, brightGradient, lightenInlineSvg } = require('../lib/apply.js');
+const { maskedAway, brightGradient, lightenInlineSvg, isPictureStrip } = require('../lib/apply.js');
 
 const box = { left: 0, right: 1280, top: 0, bottom: 800 };
 const title = { left: 72, right: 655, top: 232, bottom: 432 };
@@ -41,4 +41,18 @@ test('layerDrawnSize: calc() widths (svelte.dev, 4.49)', () => {
   const d = require('../lib/apply.js').layerDrawnSize('calc(100% - 20px) auto', { w: 132, h: 60 }, { w: 634.6, h: 177.4, ratio: true });
   assert.strictEqual(Math.round(d.w), 112);
   assert.strictEqual(Math.round(d.h), 31);
+});
+
+test('brightGradient: two vivid colors under a white label stay (influxdata.com, 4.49)', () => {
+  const white = { r: 255, g: 255, b: 255, a: 1 };
+  assert.ok(brightGradient('linear-gradient(90deg, rgb(211, 9, 113) 0%, rgb(155, 42, 255) 100%)', white));
+  assert.strictEqual(brightGradient('linear-gradient(90deg, rgb(120, 70, 90) 0%, rgb(155, 42, 255) 100%)', white), null, 'dull');
+});
+
+test('isPictureStrip: a low bar filled by one picture (4.49)', () => {
+  const cs = { backgroundSize: 'cover', backgroundImage: 'url("https://a.example/x.png")' };
+  assert.strictEqual(isPictureStrip(cs, 1280, 52, 1280), true);
+  assert.strictEqual(isPictureStrip(cs, 1280, 400, 1280), false);
+  assert.strictEqual(isPictureStrip(cs, 300, 52, 1280), false);
+  assert.strictEqual(isPictureStrip({ ...cs, backgroundSize: 'auto' }, 1280, 52, 1280), false);
 });

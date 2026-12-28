@@ -1547,13 +1547,14 @@
             const face = isButtonEl(el) && el.firstElementChild ? buttonFace(el, win) : null;
             if (face) ctaBg = face.bg;
             // ... or a gradient between two bright colors (pnpm.io's orange "Read the docs" went brown with a gray label).
-            if (!ctaBg && /^linear-gradient\(/.test(cs.backgroundImage) && isButtonEl(el)) ctaBg = brightGradient(cs.backgroundImage, Color.parse(originalTextColor(st, win, pEl0, cs.color)));
+            const gradBg = !ctaBg && /^linear-gradient\(/.test(cs.backgroundImage) && isButtonEl(el) ? brightGradient(cs.backgroundImage, Color.parse(originalTextColor(st, win, pEl0, cs.color))) : null;
+            if (gradBg) ctaBg = gradBg;
             const labelCss = ctaBg ? originalTextColor(st, win, pEl0, cs.color) : '';
             const label = ctaBg && Color.parse(labelCss);
             // A see-through button straight on a photo: the photo stays as it is, so the button and its label still fit it
             // (specialized.com's "Shop Gear": gray on gray, 4.173).
             const glass = !!label && ctaBg === bg && bg.a <= GLASS_MAX_ALPHA && isButtonEl(el);
-            const bright = !!label && keepsBrightCta(ctaBg, label);
+            const bright = !!label && (ctaBg === gradBg || keepsBrightCta(ctaBg, label));
             if ((bright || glass) && isSmallLabeled(el, vw, vh) && (bright || onOpaqueMedia(el, true))) {
               st.keptCta.add(el);
               if (!el.hasAttribute(KEEP_ATTR)) keeps.push(el);
@@ -1844,7 +1845,14 @@
                   writes.push(['background-image', t.url]);
                 }
               }
-              if (!remove && !inline && (darkRoot || !isRoot)) {
+              // A strip filled with a picture of another host, which we may not read: dark letters say it is light
+              // (influxdata.com's lime banner), so the strip's new color is multiplied into it.
+              // Without letters on it, a light color behind the picture says the same (timeanddate.com's header, 4.132).
+              if (!remove && !inline && r && isPictureStrip(cs, r.width, r.height, vw) && isUnreadable(urlAddress(img), null, doc.URL) &&
+                (hasText && darkLettersOn(el, win, st.textColor) || (!!bg && bg.a > 0.9 && Color.luminance(bg) > 0.5 && !(hasText && lightTextIn(el, win, st.textColor))))) {
+                writes.push(['background-blend-mode', 'multiply']);
+                if (!bg || bg.a < 0.9) writes.push(['background-color', mapCached('bg', 'rgb(255, 255, 255)', { r: 255, g: 255, b: 255, a: 1 }, null).css]);
+              } else if (!remove && !inline && (darkRoot || !isRoot)) {
                 let t = bgTextureDone.get(el);
                 if (t && t.strip && t.map !== map) t = undefined; // made with other colors (popup)
                 if (t === true) remove = true;
@@ -2176,7 +2184,10 @@
               const under = !inline && (isDivider(ps, content) || (isPseudoBackdrop(ps) && !lightTextIn(el, win, st.textColor))) ? pseudoGround(doc, st, el, pimg) : null;
               if (under) decls.push(['background-image', groundSvgUrl(under, (css, c) => mapCached('bg', css, c, null).css, false)]);
               // White paper can only carry dark texts, so light ones elsewhere in the box (helm.sh's blue notice) say nothing here.
-              const paper = !under && !inline && isPseudoBackdrop(ps) ? pseudoPaper(doc, st, el, pimg) : false;
+              // A picture of another host can't be looked at: dark letters straight on it say it is light (data.gov's "Mission").
+              const paper = !under && !inline && (isPseudoBackdrop(ps, pseudo === '::before') &&
+                isUnreadable(bgLogoUrl({ backgroundImage: pimg, backgroundRepeat: 'no-repeat' }), null, doc.URL) && darkLettersOn(el, win, st.textColor) && !textOnOwnBoxes(el, win) ||
+                isPseudoBackdrop(ps) && pseudoPaper(doc, st, el, pimg));
               if (paper) decls.push(['background-blend-mode', 'multiply'], ['background-color', mapCached('bg', 'rgb(255, 255, 255)', { r: 255, g: 255, b: 255, a: 1 }, null).css]);
               const copy = !under && !paper && !inline && !turnedLight(ps.filter) && !turnedLight(cs.filter) && pseudoPicture(doc, st, el, ps);
               if (copy) {
@@ -4564,6 +4575,13 @@
     return !!c && Color.luminance(c) > 0.5;
   }
 
+  /** Are the first letters straight on this box, not on a button, dark on the light page? The box's own color may come from ours. */
+  function darkLettersOn(el, win, known) {
+    const t = [el, ...Array.from(el.querySelectorAll('*')).slice(0, 40)].find((p) => hasOwnText(p) && !p.closest('a, button, style, script'));
+    const c = t && Color.parse((known && known.get(t)) || win.getComputedStyle(t).color);
+    return !!c && c.a > 0.5 && Color.luminance(c) < 0.18;
+  }
+
   function shouldDropBgImage({ isRoot, repeat, size, hasText, width, height, vw, darkButton }) {
     if (isRoot) return true;
     const tile = String(repeat || '').split(',').some((x) => x.trim() !== 'no-repeat');
@@ -5125,6 +5143,13 @@
     const svg = el.ownerSVGElement;
     return !!svg && svg.querySelectorAll('path, rect, circle, ellipse, polygon, image, use, text').length === 1;
   }
+  /** Pure: a low bar across the page filled by one picture. */
+  function isPictureStrip(cs, w, h, vw) {
+    if (!(h > 0 && h <= 120 && vw > 0 && w >= 0.6 * vw) || !urlAddress(String(cs.backgroundImage))) return false;
+    const size = String(cs.backgroundSize).trim();
+    const m = /^([\d.]+)(px|%)/.exec(size);
+    return size === 'cover' || (!!m && Number(m[1]) >= (m[2] === '%' ? 100 : w));
+  }
   /** Pure: does this gradient on this background color hold only dark colors, see-through ones apart? */
   function isNightGradient(img, own) {
     if (!own || own.a < 0.9 || Color.rgbToOklch(own).l >= 0.4) return false;
@@ -5166,7 +5191,14 @@
   /** Pure: the first color of a gradient whose every color is one of a bright button under this label, else null. */
   function brightGradient(img, label) {
     const stops = label ? Color.extractColors(img).map((x) => Color.parse(x.css)) : [];
-    return stops.length > 1 && stops.every((c) => c && keepsBrightCta(c, label)) ? stops[0] : null;
+    // Two vivid colors with a readable label are the brand too, even when each alone would be a little too dark for
+    // the rule above (influxdata.com's pink to violet came out brown).
+    const lo = label ? Color.rgbToOklch(label) : null;
+    const vivid = (c) => {
+      const o = Color.rgbToOklch(c);
+      return (c.a === undefined || c.a === 1) && o.c >= 0.18 && o.l >= 0.5 && lo.l >= CTA_WHITE_LABEL_L && Color.contrast(c, label) >= 4.5;
+    };
+    return stops.length > 1 && stops.every((c) => c && (keepsBrightCta(c, label) || vivid(c))) ? stops[0] : null;
   }
 
   // A border drawn as a strong outline on the light page (python.org's black 2px button and banner
@@ -8716,8 +8748,8 @@
     return w > 0 && w <= maxW ? w : null;
   }
   /** Pure: a big ::before/::after laid behind the texts of its box. Unit-tested. */
-  function isPseudoBackdrop(ps) {
-    return (ps.position === 'absolute' || ps.position === 'fixed') && parseInt(ps.zIndex, 10) < 0 && parseFloat(ps.width) >= 600 && parseFloat(ps.height) >= 200;
+  function isPseudoBackdrop(ps, first) { // first: a ::before, under the box's placed content without a z-index too
+    return (ps.position === 'absolute' || ps.position === 'fixed') && (parseInt(ps.zIndex, 10) < 0 || (!!first && ps.zIndex === 'auto')) && parseFloat(ps.width) >= 600 && parseFloat(ps.height) >= 200;
   }
   /** Pure: the wide low shape between two sections (cassandra.apache.org's white wedge, in the color of the next one). Unit-tested. */
   function isDivider(ps, content) {
@@ -9028,7 +9060,7 @@
 
   const api = {
     addsCanvas, isUnderTitle, shadowOf, invertedLogo, isFaintDecor, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isBandedField, brightGradient, maskedAway, lightenInlineSvg, isMeterFill, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, isLoneSign, isInkDrawing, isNightGradient, tintedPaper, whitenPaper, isFlatWhiteLogo, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    glyphOnSvgShape, isPictureStrip, isLoneSign, isInkDrawing, isNightGradient, tintedPaper, whitenPaper, isFlatWhiteLogo, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 
