@@ -376,3 +376,15 @@ test('addsCanvas: a canvas that comes in late, alone or in a box (4.209)', () =>
   assert.strictEqual(A.addsCanvas({ addedNodes: [el('div', 'p'), el('p')] }), false);
   assert.strictEqual(A.addsCanvas({}), false);
 });
+
+test('darkPatternLayers: a white first shape in numbers is a sheet too, the one of a clipPath is not (4.49, cypress.io)', () => {
+  const { darkPatternLayers } = require('../lib/apply.js');
+  const svg = (s) => `url("data:image/svg+xml,${encodeURIComponent(`<svg width='384' height='236' viewBox='0 0 384 236' xmlns='http://www.w3.org/2000/svg'>${s}</svg>`)}")`;
+  const wave = "<g style='mix-blend-mode:multiply'><path d='M0 0h9' fill='#69D3A7'/></g>";
+  const clip = "<clipPath id='c'><rect width='384' height='236' fill='white'/></clipPath>";
+  const out = decodeURIComponent(darkPatternLayers(svg("<rect x='0' y='0' width='384' height='236' fill='white' />" + wave + clip), () => 'rgb(10, 11, 12)'));
+  assert.match(out, /height='236' fill='rgb\(10, 11, 12\)'/);
+  assert.match(out, /opacity:0\.35/);
+  assert.match(out, /<clipPath id='c'><rect width='384' height='236' fill='white'/);
+  for (const s of [wave + clip, wave + "<rect width='384' height='236' fill='white'/>", "<rect width='38' height='23' fill='white'/>" + wave]) assert.strictEqual(darkPatternLayers(svg(s), () => 'red'), svg(s));
+});

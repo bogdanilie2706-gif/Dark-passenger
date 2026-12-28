@@ -1811,6 +1811,10 @@
                 remove = false;
                 writes.push(['background-image', mark]);
               }
+              else if (inline && !remove && hasText && r.width >= WATERMARK_MIN && r.height >= 64 && /cover|100%/.test(cs.backgroundSize)) {
+                const sheet = darkPatternLayers(img, (css, c) => mapCached('bg', css, c, null).css);
+                if (sheet !== img) writes.push(['background-image', sheet]);
+              }
               const plain = !isRoot && !hasText; // no text on it: only a picture without any drawing in it is of interest
               const strip = remove && !inline && !isRoot && isHeaderStrip(cs, r.width, r.height, vw);
               if (strip || (remove && !inline && !isRoot && isHeaderPicture(cs, r.top + win.scrollY, r.width, r.height, 0))) {
@@ -8444,15 +8448,22 @@
       if (!text || /<(image|text)\b/i.test(text)) return all;
       const paint = (tag, name) => { const m = new RegExp('\\s' + name + '=(["\'])([^"\']*)\\1', 'i').exec(tag); return m && svgColor(m[2].trim()); };
       const pale = (c) => !!c && c.a > 0.5 && Color.rgbToOklch(c).l >= GROUND_FILL_L && Color.rgbToOklch(c).c <= MID_GROUND_MAX_C;
-      const sheet = (text.match(/<rect\b[^>]*>/gi) || []).some((t) => /\swidth=["']100%["']/i.test(t) && /\sheight=["']100%["']/i.test(t) && pale(paint(t, 'fill')));
+      const parts = text.split(/(<(?:mask|clipPath)\b[\s\S]*?<\/(?:mask|clipPath)\s*>)/i); // the odd ones paint nothing
+      const paints = parts.filter((p, i) => i % 2 === 0).join('');
+      const view = (/\sviewBox\s*=\s*["']([^"']+)["']/i.exec(text) || [])[1];
+      const side = (tag, name) => (new RegExp('\\s' + name + '=(["\'])([^"\']*)\\1', 'i').exec(tag) || [])[2];
+      // The first shape counts when it is written in numbers (cypress.io's cards: white, with green waves).
+      const first = (/<(?:path|rect|circle|ellipse|polygon)\b[^>]*>/i.exec(paints) || [''])[0];
+      const sheet = (paints.match(/<rect\b[^>]*>/gi) || []).some((t) => pale(paint(t, 'fill')) && ((/\swidth=["']100%["']/i.test(t) && /\sheight=["']100%["']/i.test(t)) ||
+        (t === first && !!view && !/\stransform=/i.test(t) && !parseFloat(side(t, 'x')) && !parseFloat(side(t, 'y')) && coversViewBox(side(t, 'width'), side(t, 'height'), view))));
       if (!sheet) return all;
-      const out = text.replace(/(\s(fill|stroke)=)(["'])([^"']*)\3/gi, (part, head, name, q, css) => {
+      const out = parts.map((p, i) => (i % 2 ? p : p.replace(/mix-blend-mode\s*:\s*multiply/gi, 'opacity:0.35').replace(/(\s(fill|stroke)=)(["'])([^"']*)\3/gi, (part, head, name, q, css) => {
         const c = svgColor(css.trim());
         if (!pale(c)) return part;
         const o = Color.rgbToOklch(c);
         const d = Color.oklchToRgb({ l: WATERMARK_L, c: o.c, h: o.h });
         return head + q + (/fill/i.test(name) ? mapBg(Color.toCss(c), c) : Color.toCss({ r: Math.round(d.r), g: Math.round(d.g), b: Math.round(d.b), a: c.a })) + q;
-      });
+      }))).join('');
       return Color.cssUrl('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out));
     });
   }
