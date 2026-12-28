@@ -878,6 +878,18 @@
     return !!d && /[1-9]/.test(d);
   }
 
+  /** The color a running CSS transition of `el` ends in, or null when `prop` is not in one. */
+  function fadeEnd(el, prop) {
+    try {
+      for (const a of el.getAnimations()) {
+        const frames = a.effect && a.effect.getKeyframes();
+        const css = frames && frames.length ? frames[frames.length - 1][prop] : null;
+        if (a.transitionProperty && css && Color.parse(css)) return css;
+      }
+    } catch (e) { /* no animations here */ }
+    return null;
+  }
+
   /**
    * Take the elements of a pass out of the anti-flash blanket for good: this pass reads and themes them.
    * Switching the whole sheet off and on restyled every element of the page twice per pass, ~40% of the first
@@ -1502,6 +1514,7 @@
           }
           const cs = win.getComputedStyle(el);
           // html's computed bg is our anti-flash gray while the early style is on: use its original.
+          let fadingInk = null; // its text color too, when it is still changing
           let bgCss = cs.backgroundColor;
           if (el === html) {
             const h = readHtmlOriginal(doc, win); // out of our early rule already
@@ -1519,6 +1532,11 @@
               el.setAttribute(KEEP_ATTR, '');
               bgCss = cs.backgroundColor;
               el.removeAttribute(KEEP_ATTR);
+            }
+            // A button made just now may still be fading in from nothing (convex.dev's hero): read where the fade ends.
+            if (/[,(/]\s*0(\.\d+)?\)$/.test(bgCss) && isButtonEl(el) && !st.origBg.has(el) && hasTransition(cs)) {
+              bgCss = fadeEnd(el, 'backgroundColor') || bgCss;
+              fadingInk = fadeEnd(el, 'color');
             }
             st.origBg.set(el, Detect.opaqueLum(bgCss));
           }
@@ -1648,7 +1666,9 @@
             }
             const knob = iconBar;
             // A strong face on a span inside a button (ikea.com's "Accept all") is the button, not a highlight.
-            const btnFace = knob || !!up && isButtonEl(up) && Color.contrast(bg, originalParentBg(st, win, el)) >= PLAIN_BTN_LIGHT_CONTRAST;
+            // So is a link with such a face of its own and a white label (creativecommons.org's "Donate Today").
+            const btnFace = knob || (!!up && isButtonEl(up) || el.localName === 'a' && isWhiteInk(Color.parse(st.textColor.get(el) || cs.color))) &&
+              Color.contrast(bg, originalParentBg(st, win, el)) >= PLAIN_BTN_LIGHT_CONTRAST;
             if (el !== html && el !== body && !btnFace && /^inline/.test(cs.display) && isTextHighlight({
               tag: el.localName, display: cs.display, textLength: (el.textContent || '').trim().length,
               ownBg: bg, parentBg: originalParentBg(st, win, el), ink: Color.parse(st.textColor.get(el) || cs.color),
@@ -1672,6 +1692,8 @@
                 m = { same: t.css === bgCss, css: t.css };
               } else if (r.width > 4 && r.height > 4 && r.width <= 20 && r.height <= 20 && accentFloor(bg, Color.parse(m.css))) {
                 m = { same: false, css: Color.toCss(accentFloor(bg, Color.parse(m.css))) }; // the green dot of "in stock" (orange.ro)
+              } else if (accentStripe(r.width, r.height, bg, Color.parse(m.css))) {
+                m = { same: false, css: Color.toCss(accentStripe(r.width, r.height, bg, Color.parse(m.css))) };
               } else if (r.width > 0 && r.height > 0 && Math.min(r.width, r.height) <= 4) {
                 const mp0 = Color.parse(m.css);
                 const line = mp0 && lineGray(mp0);
@@ -1690,7 +1712,7 @@
             }
             if (el !== html && el !== body && !onHighlight && !knob) {
               const f = st.faces.get(el);
-              m = f && f.from === bgCss ? f.m : liftIfButton(el, bg, bgCss, m, cs.color, faceOf ? null : bgEff);
+              m = f && f.from === bgCss ? f.m : liftIfButton(el, bg, bgCss, m, fadingInk || cs.color, faceOf ? null : bgEff);
               // The label repeats the color of its button (cassandra.apache.org's links): one surface, one color.
               if (!f && bgEff && bg.a === 1 && Color.toCss(bgEff) !== m.css && repeatsButton(st, el, bgCss)) m = { same: false, css: Color.toCss(bgEff) };
             }
@@ -1907,7 +1929,7 @@
           }
           // 4.119: tensorflow.org's white button in an orange band: the label sits on the pseudo, not on the band.
           if (pseudoFace) {
-            const m = liftIfButton(el, pseudoFace.bg, pseudoFace.css, mapCached('bg', pseudoFace.css, pseudoFace.bg, null), cs.color);
+            const m = liftIfButton(el, pseudoFace.bg, pseudoFace.css, mapCached('bg', pseudoFace.css, pseudoFace.bg, null), cs.color, bgEff);
             bgEff = Color.parse(m.css) || bgEff;
           }
           st.effBg.set(el, bgEff);
@@ -1915,7 +1937,7 @@
           // Long paragraph text gets a higher contrast target (owner decision Q6); children that
           // inherit the color inherit the flag, so a paragraph is never two-toned.
           const pEl = pEl0;
-          const colorCss = originalTextColor(st, win, pEl, cs.color, (css) => (ownWhite || (ownWhite = ownColored(win, cIdx, elements, css))).has(el));
+          const colorCss = originalTextColor(st, win, pEl, fadingInk || cs.color, (css) => (ownWhite || (ownWhite = ownColored(win, cIdx, elements, css))).has(el));
           const inherits = pEl && st.textColor.get(pEl) === colorCss;
           const isBody = isBodyText(el, cs) || (inherits && st.bodyText.get(pEl) === true) || isInlineBodyLink(el, cs, !!pEl && st.bodyText.get(pEl) === true);
           const readBefore = st.textColor.get(el) === colorCss && st.shownColor.has(el);
@@ -2150,7 +2172,7 @@
             const pbg = Color.parse(pbgCss);
             if (pbg && pbg.a > 0) {
               const glyph = isMaskIcon(parseFloat(ps.width), parseFloat(ps.height), ps.maskImage) || (content === '""' && isCutIcon(ps)); // kth.se's menu icons (4.139)
-              let m = glyph ? null : liftIfButton(el, pbg, pbgCss, mapCached('bg', pbgCss, pbg, null), cs.color);
+              let m = glyph ? null : liftIfButton(el, pbg, pbgCss, mapCached('bg', pbgCss, pbg, null), cs.color, pseudoFace && pseudoFace.css === pbgCss ? bgEff : null);
               if (content === '""' && isLightSlash(ps, pbg) && (!bgEff || Color.rgbToOklch(bgEff).l < 0.5)) {
                 m = { same: true, css: pbgCss }; // half of a white X on a dimmed page (jetbrains.com's consent box)
               } else if (glyph || isIconBar(parseFloat(ps.width), parseFloat(ps.height), pbg, bg && bg.a >= 0.99 && !iconBar ? bg : originalParentBg(st, win, el), ps.transform !== 'none' ? 5 : 8)) {
@@ -2173,6 +2195,8 @@
                   m = lightKnob(mapCached('text', pbgCss, pbg, bgEff), pbgCss, bgEff);
                 }
               }
+              const stripe = !glyph && content === '""' && accentStripe(parseFloat(ps.width), parseFloat(ps.height), pbg, Color.parse(m.css));
+              if (stripe) m = { same: false, css: Color.toCss(stripe) };
               if (!m.same) decls.push(['background-color', m.css]);
               const mp = Color.parse(m.css);
               if (mp && mp.a > 0.5 && !glyph) pctx = mp;
@@ -4761,6 +4785,22 @@
     const rgb = Color.oklchToRgb({ l: o.l - MARK_MAX_DROP, c: o.c, h: o.h });
     return { r: Math.round(rgb.r), g: Math.round(rgb.g), b: Math.round(rgb.b), a: light.a };
   }
+
+  const STRIPE_MAX_L = 0.75;
+  /**
+   * Pure: a long thin bar in a vivid color without any text (the lime foot of a card on creativecommons.org) is an accent, not a
+   * surface: the color it keeps, or null. Unit-tested.
+   */
+  function accentStripe(w, h, light, dark) {
+    const [thick, long] = [Math.min(w, h), Math.max(w, h)];
+    if (!(thick > 4 && thick <= 24 && long >= 120 && long >= 6 * thick) || !dark || light.a < 0.9) return null;
+    const o = Color.rgbToOklch(light);
+    const l = Math.min(o.l - MARK_MAX_DROP, STRIPE_MAX_L);
+    if (o.c < 0.12 || o.l < 0.4 || Color.rgbToOklch(dark).l >= l) return null;
+    const rgb = Color.oklchToRgb({ l, c: o.c, h: o.h });
+    return { r: Math.round(rgb.r), g: Math.round(rgb.g), b: Math.round(rgb.b), a: 1 };
+  }
+  const isWhiteInk = (c) => !!c && c.a > 0.5 && Color.rgbToOklch(c).l >= 0.9;
 
   /** Pure: a thin turned line in white or half white: on a light ground nobody would see it, so it was drawn on something dark. */
   function isLightSlash(ps, color) {
@@ -9204,7 +9244,7 @@
 
   const api = {
     addsCanvas, isUnderTitle, shadowOf, showsItsCopy, invertedLogo, isFaintDecor, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isBandedField, brightGradient, maskedAway, lightenInlineSvg, isMeterFill, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, drawingOf, isTallIcon, pictureInSvg, isPictureStrip, isRampToPaper, isCardBand, onLightCards, isLoneSign, isInkDrawing, isNightGradient, tintedPaper, whitenPaper, isFlatWhiteLogo, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    glyphOnSvgShape, drawingOf, accentStripe, fadeEnd, isTallIcon, pictureInSvg, isPictureStrip, isRampToPaper, isCardBand, onLightCards, isLoneSign, isInkDrawing, isNightGradient, tintedPaper, whitenPaper, isFlatWhiteLogo, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 

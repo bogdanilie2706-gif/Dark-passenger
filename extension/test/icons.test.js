@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const A = require('../lib/apply.js');
+const Color = require('../lib/color.js');
 
 function buf(w, h, fn) {
   const d = new Uint8ClampedArray(w * h * 4);
@@ -1000,4 +1001,23 @@ test('isTallIcon: a small upright drawing is an icon, a book cover is not (liter
   assert.strictEqual(A.isTallIcon(57, 57, 66, 66), false); // the logo size covers it
   assert.strictEqual(A.isTallIcon(57, 70, 400, 600), false);
   assert.strictEqual(A.isTallIcon(120, 160, 120, 160), false);
+});
+
+test('accentStripe: a long thin bar in a vivid color stays an accent (creativecommons.org)', () => {
+  const lime = { r: 224, g: 255, b: 0, a: 1 };
+  const dark = { r: 22, g: 27, b: 0, a: 1 };
+  const out = A.accentStripe(1142, 19.35, lime, dark);
+  assert.ok(out && Color.rgbToOklch(out).l > 0.7 && Color.rgbToOklch(out).c > 0.12);
+  assert.strictEqual(A.accentStripe(1142, 60, lime, dark), null, 'a band');
+  assert.strictEqual(A.accentStripe(40, 19, lime, dark), null, 'a tag');
+  assert.strictEqual(A.accentStripe(1142, 19, { r: 240, g: 240, b: 240, a: 1 }, dark), null, 'gray');
+  assert.strictEqual(A.accentStripe(1142, 19, { r: 0, g: 90, b: 200, a: 1 }, { r: 60, g: 130, b: 240, a: 1 }), null, 'mapped light enough');
+});
+
+test('fadeEnd: the color a running transition ends in (convex.dev)', () => {
+  const fade = (prop, to) => ({ transitionProperty: prop, effect: { getKeyframes: () => [{ [prop]: 'rgba(0, 0, 0, 0)' }, { [prop]: to }] } });
+  const el = { getAnimations: () => [fade('color', 'rgb(1, 2, 3)'), fade('backgroundColor', 'rgb(241, 241, 241)')] };
+  assert.strictEqual(A.fadeEnd(el, 'backgroundColor'), 'rgb(241, 241, 241)');
+  assert.strictEqual(A.fadeEnd({ getAnimations: () => [fade('color', 'red')] }, 'backgroundColor'), null);
+  assert.strictEqual(A.fadeEnd({}, 'backgroundColor'), null);
 });
