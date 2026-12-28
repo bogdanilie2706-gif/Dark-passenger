@@ -93,6 +93,8 @@
         bgPics: new WeakSet(), // elements read with a url() background (for applyBgLogos)
         bgQueue: [], // the new ones of these, for queueBgLogos
         sprites: new Map(), // address of an external <use> picture -> { els } while it loads, then { dark } (darkSpriteUse)
+        darkTextOn: new Set(), // photos with dark texts kept on them
+        photoLogos: new Set(), // changed dark logos, which may stand on such a photo
         lightLogos: new Set(), // changed logos with light parts, looked at again when the bar under them is read (madeForDark)
         keptLabels: new Map(), // kept button -> its label color, until the pass is written (holdKeptLabels)
         lateMedia: new WeakMap(), // picture still loading -> texts drawn over it (readWhenLoaded)
@@ -415,6 +417,7 @@
         else changed.push(r);
       } else {
         collectFromRecords([r], added);
+        if (addsCanvas(r)) watchCanvases(a);
         // A title split into words hands its gradient to them: ours would stay behind as a colored block (salrom.ro, 4.201).
         if (r.type === 'childList' && r.target.isConnected && getState(a.doc).gradText.has(r.target)) added.add(r.target);
       }
@@ -1311,6 +1314,7 @@
       return false;
     };
     // `ownBg`: the background of el itself does not count as a card between it and the photo.
+    let onMedium = null; // the one found last
     const onOpaqueMedia = (el, ownBg) => {
       if (!cardMedia) {
         cardMedia = [];
@@ -1333,6 +1337,7 @@
         if (veiled(p, pcs, r) || plateBefore(p, r, win, veiled) || panelOf(p, r)) return false;
       }
       if (veiledFrame(m, el, r)) return false;
+      onMedium = m;
       if (m.localName === 'video') return true;
       let data = mediaAlpha.get(m);
       if (data === undefined) {
@@ -1880,6 +1885,7 @@
             // Written out, so a remapped wrapper's color is not inherited instead.
             writes.push(['color', colorCss]);
             st.keptOnMedia.add(el);
+            if (ownText && !tc0 && !onPicture && onMedium && Color.rgbToOklch(Color.parse(colorCss)).l < 0.5) st.darkTextOn.add(onMedium);
             st.shownColor.set(el, colorCss);
             if (!boxless && !st.photoSeen.has(el) && st.photoText.size < PALE_MAX) st.photoText.add(el);
           } else {
@@ -2299,8 +2305,8 @@
       for (const [el] of jobs) st.after.set(el, el.getAttribute('style'));
       for (const el of keeps) el.setAttribute(KEEP_ATTR, '');
       if (movedLabels) holdKeptLabels(st, movedLabels);
-      if (flushed && st.lightLogos.size) freeDarkBarLogos(win, st);
-      else if (!flushed && (st.keptLabels.size || st.lightLogos.size)) lookNextFrame(doc, win, st);
+      if (flushed && (st.lightLogos.size || st.darkTextOn.size)) freeDarkBarLogos(win, st);
+      else if (!flushed && (st.keptLabels.size || st.lightLogos.size || st.darkTextOn.size)) lookNextFrame(doc, win, st);
       try { applyMaps(doc); } catch (e) { /* ignore */ }
       queueBgLogos(doc, win);
       if (active && active.doc === doc) watchPhotoText(active);
@@ -2338,7 +2344,7 @@
       if (states.get(doc) !== st || !doc.documentElement.hasAttribute('data-dp-applied')) return; // the theme is gone
       withPaused(() => {
         if (st.keptLabels.size) holdKeptLabels(st, readKeptLabels(win, st));
-        if (st.lightLogos.size) freeDarkBarLogos(win, st);
+        if (st.lightLogos.size || st.darkTextOn.size) freeDarkBarLogos(win, st);
       });
     });
   }
@@ -5494,19 +5500,48 @@
       const face = Color.parse(doc.defaultView.getComputedStyle(box).backgroundColor);
       if (face && face.a >= 0.9 && Color.rgbToOklch(face).l >= 0.7) return true;
     }
-    if (!(cls.lightFrac >= 0.08) || !st || !doc.defaultView) return false;
+    if (!st || !doc.defaultView) return false;
+    if (onLightPhoto(st, doc.defaultView, img)) return true;
+    if (st.photoLogos.size < 60) st.photoLogos.add(img); // the texts beside it may be read later
+    if (!(cls.lightFrac >= 0.08)) return false;
     if (onDarkGround(st, doc.defaultView, img, true)) return true; // white letters on a red bar (solr.apache.org)
     st.lightLogos.add(img); // the site's stylesheet may color the bar later
     return false;
   }
 
   const LOGO_PROPS = ['filter', 'object-position', 'background-color', 'background-origin', 'background-image', 'background-size', 'background-position', 'background-repeat', 'box-shadow', 'border-radius'];
-  /** Logos changed before the dark bar under them was known get their own look back. */
+  /** Does the logo stand on a photo whose texts keep their dark ink (hackerrank.com's hero), with no box between them? */
+  function onLightPhoto(st, win, img) {
+    if (!st.darkTextOn.size) return false;
+    const r = img.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return false;
+    for (const m of st.darkTextOn) {
+      if (!m.isConnected) { st.darkTextOn.delete(m); continue; }
+      if (m === img) continue;
+      const b = m.getBoundingClientRect();
+      if (r.top < b.top - 2 || r.bottom > b.bottom + 2 || r.left < b.left - 2 || r.right > b.right + 2) continue;
+      let bare = !!(m.compareDocumentPosition(img) & 4 /* FOLLOWING */);
+      for (let p = img.parentElement; bare && p && !p.contains(m); p = p.parentElement) {
+        const c = Color.parse(win.getComputedStyle(p).backgroundColor);
+        if (c && c.a > 0.3) bare = false;
+      }
+      if (bare) return true;
+    }
+    return false;
+  }
+  /** Logos changed before the dark bar or the photo under them was known get their own look back. */
   function freeDarkBarLogos(win, st) {
-    for (const img of st.lightLogos) {
-      if (!img.isConnected) { st.lightLogos.delete(img); continue; }
-      if (img.dataset[ATTR] === undefined || !onDarkGround(st, win, img, true)) continue;
-      st.lightLogos.delete(img);
+    const free = [];
+    for (const [set, test] of [[st.lightLogos, (img) => onDarkGround(st, win, img, true)], [st.photoLogos, (img) => onLightPhoto(st, win, img)]]) {
+      if (set === st.photoLogos && !st.darkTextOn.size) continue;
+      for (const img of set) {
+        if (!img.isConnected) { set.delete(img); continue; }
+        if (img.dataset[ATTR] === undefined || !test(img)) continue;
+        set.delete(img);
+        free.push(img);
+      }
+    }
+    for (const img of free) {
       const own = img.ownerDocument.createElement('i');
       if (img.dataset[ATTR] !== NONE) own.setAttribute('style', img.dataset[ATTR]);
       for (const p of LOGO_PROPS) {
@@ -8075,6 +8110,21 @@
     // Its own size; an SVG without one fills the box (embl.org's logo in a row as wide as the page).
     return /^auto( auto)?$/.test(String(size).trim()) ? Math.min(natW, fit) : boxW;
   }
+  /** Pure: did this change bring a canvas in? */
+  function addsCanvas(r) {
+    return Array.from(r.addedNodes || []).some((n) => n.nodeType === 1 && (n.localName === 'canvas' || (!!n.firstElementChild && !!n.querySelector('canvas'))));
+  }
+  const CANVAS_LOOK_MS = [100, 600, 2000, 5000]; // its script paints it only some time later
+  /** A canvas added late (hackerrank.com's moving colors after 16 s on a slow connection) comes after the timed looks. */
+  function watchCanvases(a) {
+    if (a.canvasLooks >= 5) return; // a page that keeps adding them (charts)
+    a.canvasLooks = (a.canvasLooks || 0) + 1;
+    for (const ms of CANVAS_LOOK_MS) {
+      a.win.setTimeout(() => {
+        try { if (active === a && a.doc.documentElement.hasAttribute('data-dp-applied')) applyBackdropCanvases(a.doc, a.win); } catch (e) { /* ignore */ }
+      }, ms);
+    }
+  }
   const BG_LOGO_SEL = 'a, [class*="logo" i], [id*="logo" i]';
   const BG_ICON_SEL = '[class*="icon" i]:not(a):not(svg):not(img)';
   /** Look at the elements a theme pass has just found a background picture on, without waiting for the next scan. */
@@ -8586,6 +8636,11 @@
     if (!h || !(el.compareDocumentPosition(h) & 4 /* FOLLOWING */)) return false;
     const b = h.getBoundingClientRect();
     if (!(b.width > 0 && b.height > 0) || b.top < r.top || b.bottom > r.bottom) return false;
+    // A picture under both of them (the same page's other version): it stays light and so the title stays dark (onOpaqueMedia).
+    for (const m of Array.from(doc.querySelectorAll('img, video')).slice(0, 300)) {
+      const q = m.getBoundingClientRect();
+      if (q.width >= r.width * 0.9 && q.left <= b.left && q.right >= b.right && q.top <= b.top && q.bottom >= b.bottom) return false;
+    }
     for (let p = h; p && !p.contains(el); p = p.parentElement) {
       const cs = win.getComputedStyle(p);
       const bg = Color.parse(cs.backgroundColor);
@@ -8658,7 +8713,7 @@
   }
 
   const api = {
-    addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addsCanvas, isUnderTitle, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };

@@ -338,3 +338,41 @@ test('endsInColor: a logo picture that runs into its bar (4.49)', () => {
   assert.strictEqual(A.endsInColor(d, w, h, { r: 20, g: 20, b: 20, a: 1 }), false);
   assert.strictEqual(A.endsInColor(d, w, h, { r: 57, g: 50, b: 43, a: 0 }), false);
 });
+
+test('isUnderTitle: a canvas over a hero picture stays, the title on that picture is dark (4.209, hackerrank.com)', () => {
+  const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+  const root = { contains: () => true };
+  const node = (r, over) => ({ getBoundingClientRect: () => r, parentElement: root, contains: () => false, compareDocumentPosition: () => 4, ...over });
+  const win = { innerWidth: 1280, getComputedStyle: () => ({ backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none' }) };
+  const h1 = node(box(280, 250, 720, 90));
+  const canvas = node(box(0, 0, 1280, 1051));
+  const doc = (media) => ({ querySelector: () => h1, querySelectorAll: () => media });
+  const under = (media) => A.isUnderTitle(doc(media), win, canvas, canvas.getBoundingClientRect());
+  assert.strictEqual(under([]), true);
+  assert.strictEqual(under([node(box(80, 20, 160, 30))]), true, 'a logo elsewhere');
+  assert.strictEqual(under([node(box(208, 230, 865, 454))]), true, 'a frame of corner marks around the title');
+  assert.strictEqual(under([node(box(0, 0, 1280, 1051))]), false);
+});
+
+test('onLightPhoto: a logo on the photo of the dark texts, unless its bar has a color (4.209)', () => {
+  const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+  const root = { contains: () => true };
+  const photo = { isConnected: true, getBoundingClientRect: () => box(0, 0, 1280, 1051), compareDocumentPosition: () => 4 };
+  const bar = { bg: 'rgba(0, 0, 0, 0)', contains: () => false, parentElement: root };
+  const logo = (y) => ({ getBoundingClientRect: () => box(80, y, 160, 30), parentElement: bar });
+  const win = { getComputedStyle: (e) => ({ backgroundColor: e.bg }) };
+  const st = { darkTextOn: new Set([photo]) };
+  assert.strictEqual(A.onLightPhoto(st, win, logo(20)), true);
+  assert.strictEqual(A.onLightPhoto(st, win, logo(1400)), false);
+  bar.bg = 'rgb(255, 255, 255)';
+  assert.strictEqual(A.onLightPhoto(st, win, logo(20)), false);
+  assert.strictEqual(A.onLightPhoto({ darkTextOn: new Set() }, win, logo(20)), false);
+});
+
+test('addsCanvas: a canvas that comes in late, alone or in a box (4.209)', () => {
+  const el = (localName, inside) => ({ nodeType: 1, localName, firstElementChild: inside ? {} : null, querySelector: () => (inside === 'canvas' ? {} : null) });
+  assert.strictEqual(A.addsCanvas({ addedNodes: [{ nodeType: 3 }, el('canvas')] }), true);
+  assert.strictEqual(A.addsCanvas({ addedNodes: [el('div', 'canvas')] }), true);
+  assert.strictEqual(A.addsCanvas({ addedNodes: [el('div', 'p'), el('p')] }), false);
+  assert.strictEqual(A.addsCanvas({}), false);
+});
