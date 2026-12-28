@@ -54,7 +54,7 @@ const port = server.address().port;
 const second = mkdtempSync(path.join(os.tmpdir(), 'dp-native-'));
 cpSync(ext, second, { recursive: true, filter: (f) => !/node_modules/.test(path.relative(ext, f)) });
 const mf = path.join(second, 'manifest.json');
-writeFileSync(mf, readFileSync(mf, 'utf8').replace('dark-passenger@local', 'dark-passenger-2@local'));
+writeFileSync(mf, readFileSync(mf, 'utf8').replace('dark-passenger@bay-harbor', 'dark-passenger-2@bay-harbor'));
 
 const LOOK = `(() => {
   const h = document.documentElement;

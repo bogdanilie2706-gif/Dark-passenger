@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { findFirefox } from './browsers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const EXT_ID = 'dark-passenger@local';
+export const EXT_ID = 'dark-passenger@bay-harbor';
 export const EXT_UUID = '5d1c3e2a-7b9f-4c61-9d0e-2f8a6b4c1e37'; // fixed internal UUID for the test profile
 const PDF_DIR = path.join(__dirname, 'out', 'pdfs');
 // Owner PDFs for the report (0.4i): local only (git-ignored), served under /owner/ for --report.

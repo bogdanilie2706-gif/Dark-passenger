@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Dark Passenger settings</title>
+  <link rel="icon" href="../icons/icon-full.svg">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <h1><img src="../icons/icon-full.svg" alt="" width="40" height="40"> Dark Passenger settings</h1>
+    <section>
+      <h2>Force dark theme</h2>
+      <p>Dark Passenger stays off on sites that have a dark theme of their own. If such a site still shows up light, or you prefer our colors, add it here. The theme is then made from the site's light version.</p>
+      <form id="add">
+        <label for="site">Site</label>
+        <div class="row">
+          <input type="text" id="site" list="native" placeholder="www.example.com" autocomplete="off" spellcheck="false" required>
+          <button type="submit">Force dark theme</button>
+        </div>
+        <datalist id="native"></datalist>
+        <p id="message" role="status"></p>
+      </form>
+      <h3 id="listTitle" hidden>Forced sites</h3>
+      <ul id="forced" aria-labelledby="listTitle"></ul>
+    </section>
+    <footer>
+      <p>Version <span id="version"></span>. Free software under the GNU GPL 3.0. The PDF viewer is Mozilla's PDF.js, under the Apache License 2.0.</p>
+    </footer>
+  </main>
+  <script src="../lib/storage.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

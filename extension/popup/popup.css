@@ -6,7 +6,7 @@ body {
   color: #e6e6e6;
   font: 14px system-ui, sans-serif;
 }
-h1 { font-size: 15px; margin: 0 0 10px; }
+h1 { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 0 0 10px; }
 .host { font-weight: 600; word-break: break-all; margin-bottom: 12px; color: #9ecbff; }
 .host.unavailable { color: #999; font-weight: normal; }
 .toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; }
@@ -20,6 +20,5 @@ button { background: #2b2b2b; color: #e6e6e6; border: 1px solid #444; border-rad
 button:disabled { opacity: 0.5; cursor: default; }
 button.link { background: none; border: none; color: #9ecbff; padding: 0; text-decoration: underline; font-size: 12px; }
 #regen { width: 100%; }
-.toggle[hidden] { display: none; }
-.toggle.force { margin-top: 8px; }
+#settings { margin-top: 14px; }
 .tweak.global { border-top: 1px solid #333; padding-top: 12px; margin-bottom: 0; }

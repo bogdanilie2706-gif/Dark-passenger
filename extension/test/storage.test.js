@@ -158,3 +158,21 @@ test('getSite and touchSite return sanitized entries; touchSite stores the clean
   assert.equal(store.sites['a.test'].mapping, null);
   assert.equal('pageBg' in store.sites['a.test'], false);
 });
+
+test('withForce: the switch is set and the theme is learned again, other choices stay (8.1)', () => {
+  const S = require('../lib/storage.js');
+  const entry = { enabled: true, mapping: { a: 1 }, modelVersion: 'v', native: true, nativeReason: 'x', pageBg: 'rgb(1, 2, 3)', lastVisited: 5, manualTweaks: { bgL: 0.02 } };
+  const on = S.withForce(entry, true);
+  assert.deepStrictEqual(on, { enabled: true, mapping: null, modelVersion: null, lastVisited: 5, manualTweaks: { bgL: 0.02, force: true } });
+  assert.strictEqual(S.isForced(on), true);
+  assert.deepStrictEqual(S.withForce(on, false).manualTweaks, { bgL: 0.02 });
+  assert.strictEqual(entry.native, true, 'the old entry is not changed');
+});
+
+test('hostOf: addresses, typed sites and things that are neither (8.1)', () => {
+  const { hostOf } = require('../lib/storage.js');
+  assert.strictEqual(hostOf('https://www.Example.com/a?b'), 'www.example.com');
+  assert.strictEqual(hostOf(' Example.com/page '), 'example.com');
+  assert.strictEqual(hostOf('localhost:8080'), 'localhost');
+  for (const bad of ['', 'two words', 'about:config', 'file:///c:/a.html', 'moz-extension://x/y', null]) assert.strictEqual(hostOf(bad), '', String(bad));
+});

@@ -7,8 +7,6 @@
   const slider = document.getElementById('bgL');
   const resetBtn = document.getElementById('reset');
   const regen = document.getElementById('regen');
-  const forceBox = document.getElementById('force');
-  const forceRow = document.getElementById('forceRow');
 
   // Global default background shift (task 4.18): works on every page, even without a site.
   const gSlider = document.getElementById('globalBgL');
@@ -39,11 +37,13 @@
   pdfBox.addEventListener('change', () => browser.storage.local.set({ darkPdfs: pdfBox.checked }));
 
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-  let host = null;
-  try {
-    const u = new URL(tab && tab.url);
-    if (u.protocol === 'http:' || u.protocol === 'https:') host = u.hostname;
-  } catch (e) { /* invalid URL */ }
+  const host = DPStorage.hostOf(tab && tab.url);
+
+  // The settings page starts with this site filled in.
+  document.getElementById('settings').addEventListener('click', async () => {
+    await browser.tabs.create({ url: browser.runtime.getURL('options/options.html') + (host ? '#' + encodeURIComponent(host) : '') });
+    window.close();
+  });
 
   if (!host) {
     hostEl.textContent = 'Not available on this page';
@@ -72,13 +72,8 @@
   box.disabled = false;
 
   const forced = DPStorage.isForced(entry);
-  // Always shown (owner request 2026-12-11): the native-dark detection may not have stored
-  // its verdict yet, and the owner wants the switch available on every site.
-  forceRow.hidden = false;
-  forceBox.checked = forced;
-  forceBox.disabled = false;
   if (DPStorage.skipsTheme(entry)) {
-    statusEl.textContent = 'This site has its own dark theme — Dark Passenger stays off.';
+    statusEl.textContent = 'This site has its own dark theme — Dark Passenger stays off. You can force ours in Settings.';
   } else {
     const kind = entry.mapping ? 'Learned theme' : 'Basic theme (learning on next visit)';
     statusEl.textContent = !forced ? kind
@@ -112,20 +107,6 @@
   resetBtn.addEventListener('click', () => {
     slider.value = 0;
     saveBg();
-  });
-
-  // Force needs a fresh page: the site's own look is read again before theming.
-  forceBox.addEventListener('change', async () => {
-    const cur = await load();
-    const tweaks = { ...(cur.manualTweaks || {}) };
-    if (forceBox.checked) tweaks.force = true;
-    else delete tweaks.force;
-    // Learned from the other version of the page: learn again (4.114).
-    const next = { ...cur, manualTweaks: tweaks, mapping: null, modelVersion: null };
-    for (const k of ['native', 'nativeReason', 'lightStuck', 'pageBg']) delete next[k];
-    await save(next);
-    await browser.tabs.reload(tab.id);
-    window.close();
   });
 
   regen.addEventListener('click', async () => {

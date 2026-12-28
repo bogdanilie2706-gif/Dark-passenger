@@ -6,16 +6,12 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <h1>Dark Passenger</h1>
+  <h1><img src="../icons/icon-toolbar.svg" alt="" width="20" height="20"> Dark Passenger</h1>
   <div id="host" class="host"></div>
   <div id="status" class="status"></div>
   <label class="toggle">
     <input type="checkbox" id="enabled" disabled>
     <span>Dark theme on this site</span>
-  </label>
-  <label class="toggle force" id="forceRow">
-    <input type="checkbox" id="force" disabled>
-    <span>Force dark theme on this site</span>
   </label>
   <div class="tweak">
     <label for="bgL">Background: darker &harr; lighter</label>
@@ -36,6 +32,7 @@
     <input type="checkbox" id="darkPdfs">
     <span>Dark PDFs (open PDFs in the dark viewer)</span>
   </label>
+  <button type="button" id="settings" class="link">Settings</button>
   <script src="../lib/storage.js"></script>
   <script src="popup.js"></script>
 </body>

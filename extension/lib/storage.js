@@ -41,6 +41,28 @@
     return !!(entry && entry.manualTweaks && entry.manualTweaks.force);
   }
 
+  /** Pure: the entry with the force switch set. The theme was learned from the other version of the page: learn again (4.114). */
+  function withForce(entry, on) {
+    const manualTweaks = { ...(entry.manualTweaks || {}) };
+    if (on) manualTweaks.force = true;
+    else delete manualTweaks.force;
+    const next = { ...entry, manualTweaks, mapping: null, modelVersion: null };
+    for (const k of ['native', 'nativeReason', 'lightStuck', 'pageBg']) delete next[k];
+    return next;
+  }
+
+  /** Pure: the host of an address or of what somebody typed ('Example.com/page'), '' when it is not a web address. */
+  function hostOf(text) {
+    const t = String(text || '').trim();
+    if (!t || /\s/.test(t)) return '';
+    try {
+      const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : 'https://' + t);
+      return u.protocol === 'http:' || u.protocol === 'https:' ? u.hostname : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
   // True when the site is left alone because it has its own dark theme (and is not forced).
   function skipsTheme(entry) {
     return !!entry && entry.native === true && !isForced(entry);
@@ -199,6 +221,9 @@
     sanitizeEntry,
     validMapping,
     isForced,
+    withForce,
+    hostOf,
+    readAll,
     skipsTheme,
     getSite,
     updateSite,

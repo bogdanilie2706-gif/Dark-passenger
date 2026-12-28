@@ -57,6 +57,32 @@ async function main() {
     await sleep(1500);
     const after = await site.evaluate(() => window.name).catch(() => '?');
     check('tabs.reload works', Number(after) === Number(before) + 1, `${before} -> ${after}`);
+
+    // Settings page (8.1): the site from the popup is filled in, forced, listed, reloaded and taken off again.
+    const options = await browser.newPage();
+    options.on('pageerror', (e) => errors.push(String(e.message || e)));
+    await options.goto(`${origin}/options/options.html#127.0.0.1`, { waitUntil: 'domcontentloaded', timeout: 10000 }).catch(() => {});
+    await sleep(500);
+    const state = () => options.evaluate(async () => ({
+      typed: document.getElementById('site').value,
+      listed: Array.from(document.querySelectorAll('#forced li span'), (e) => e.textContent),
+      forced: DPStorage.isForced(((await browser.storage.local.get('sites')).sites || {})['127.0.0.1']),
+    }));
+    const start = await state();
+    check('settings: the site is filled in', start.typed === '127.0.0.1' && !start.forced, JSON.stringify(start));
+    await options.evaluate(() => document.querySelector('#add button').click());
+    await sleep(1500);
+    const on = await state();
+    const loads = await site.evaluate(() => window.name).catch(() => '?');
+    check('settings: forced, listed, its tab reloaded', on.forced && on.listed.join() === '127.0.0.1' && Number(loads) === Number(after) + 1, `${JSON.stringify(on)}, loads ${after} -> ${loads}`);
+    if (process.argv.includes('--shots')) {
+      await options.screenshot({ path: path.join(__dirname, 'out', 'options.png') });
+      await popup.screenshot({ path: path.join(__dirname, 'out', 'popup.png') });
+    }
+    await options.evaluate(() => document.querySelector('#forced button').click());
+    await sleep(1000);
+    const off = await state();
+    check('settings: taken off again', !off.forced && !off.listed.length && errors.length === 0, `${JSON.stringify(off)}; errors=${errors.join(' | ')}`);
   } finally {
     await browser.close();
     server.close();
