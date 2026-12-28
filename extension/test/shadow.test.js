@@ -226,3 +226,9 @@ test('shadowOf: a closed root is found where the browser shows it to add-ons', (
   assert.strictEqual(A.shadowOf({ shadowRoot: null, openOrClosedShadowRoot: null }), null);
   assert.strictEqual(A.shadowOf({ shadowRoot: null }), null);
 });
+
+test('showsItsCopy: only a <use> whose copy is there gets no filter on top (planetscale.com, 4.210)', () => {
+  assert.strictEqual(A.showsItsCopy({ shadowRoot: null, openOrClosedShadowRoot: { firstElementChild: {} } }), true);
+  assert.strictEqual(A.showsItsCopy({ shadowRoot: null, openOrClosedShadowRoot: { firstElementChild: null } }), false); // file not loaded yet
+  assert.strictEqual(A.showsItsCopy({ shadowRoot: null }), false);
+});
