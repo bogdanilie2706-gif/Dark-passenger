@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { maskedAway, brightGradient, lightenInlineSvg, isPictureStrip } = require('../lib/apply.js');
+const { maskedAway, brightGradient, lightenInlineSvg, isPictureStrip, isCardBand, onLightCards } = require('../lib/apply.js');
 
 const box = { left: 0, right: 1280, top: 0, bottom: 800 };
 const title = { left: 72, right: 655, top: 232, bottom: 432 };
@@ -55,4 +55,28 @@ test('isPictureStrip: a low bar filled by one picture (4.49)', () => {
   assert.strictEqual(isPictureStrip(cs, 1280, 400, 1280), false);
   assert.strictEqual(isPictureStrip(cs, 300, 52, 1280), false);
   assert.strictEqual(isPictureStrip({ ...cs, backgroundSize: 'auto' }, 1280, 52, 1280), false);
+});
+
+test('isCardBand / onLightCards: a pale band behind light cards is dimmed (data.gov, 4.211)', () => {
+  const cs = { backgroundSize: 'cover', backgroundImage: 'url("https://a.example/x.jpg")' };
+  assert.strictEqual(isCardBand(cs, 1280, 218, 1280), true);
+  assert.strictEqual(isCardBand(cs, 1280, 400, 1280), false, 'a hero');
+  assert.strictEqual(isCardBand(cs, 1280, 90, 1280), false, 'a strip');
+  const band = (colors, loose) => {
+    const el = {};
+    const cards = colors.map((bg) => ({ bg, parentElement: el }));
+    const texts = cards.map((c) => ({ nodeValue: 'Name', parentElement: { bg: 'rgba(0, 0, 0, 0)', parentElement: c } }));
+    if (loose) texts.push({ nodeValue: 'Title', parentElement: el });
+    let i = 0;
+    el.ownerDocument = { createTreeWalker: () => ({ nextNode: () => texts[i++] || null }) };
+    return { el, cards };
+  };
+  const win = { getComputedStyle: (e) => ({ backgroundColor: e.bg }) };
+  const white = 'rgb(255, 255, 255)';
+  assert.strictEqual(onLightCards(band([white, white, white]).el, win, new Map()), true);
+  assert.strictEqual(onLightCards(band([white, white]).el, win, new Map()), false, 'two cards');
+  assert.strictEqual(onLightCards(band([white, white, white], true).el, win, new Map()), false, 'a title on the picture');
+  assert.strictEqual(onLightCards(band([white, white, 'rgb(20, 40, 90)']).el, win, new Map()), false, 'a dark card');
+  const themed = band(['rgb(38, 38, 37)', 'rgb(38, 38, 37)', 'rgb(38, 38, 37)']);
+  assert.strictEqual(onLightCards(themed.el, win, new Map(themed.cards.map((c) => [c, white]))), true, 'on a second pass');
 });
