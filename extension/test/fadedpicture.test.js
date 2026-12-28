@@ -28,3 +28,17 @@ test('lightenInlineSvg: fill="000000" is not a color, so the sign is black (play
   const out = lightenInlineSvg("<svg viewBox='0 0 71 55' fill='000000'><path d='M0 0h9'/></svg>", { r: 24, g: 26, b: 28, a: 1 }, () => 'rgb(230, 230, 230)');
   assert.match(out, /fill="rgb\(230, 230, 230\)"/);
 });
+
+test('lightenInlineSvg: dark letters beside a sign with white in it turn light only in a wordmark (svelte.dev, 4.49)', () => {
+  const svg = "<svg viewBox='0 0 634 177'><path style='fill:#ff3e00'/><path style='fill:#fff'/><path style='fill:#4a4a55'/></svg>";
+  const ground = { r: 24, g: 25, b: 34, a: 1 };
+  const out = lightenInlineSvg(svg, ground, () => 'rgb(230, 230, 230)', true);
+  assert.match(out, /ff3e00[\s\S]*#fff[\s\S]*rgb\(230, 230, 230\)/);
+  assert.strictEqual(lightenInlineSvg(svg, ground, () => 'rgb(230, 230, 230)'), null);
+});
+
+test('layerDrawnSize: calc() widths (svelte.dev, 4.49)', () => {
+  const d = require('../lib/apply.js').layerDrawnSize('calc(100% - 20px) auto', { w: 132, h: 60 }, { w: 634.6, h: 177.4, ratio: true });
+  assert.strictEqual(Math.round(d.w), 112);
+  assert.strictEqual(Math.round(d.h), 31);
+});

@@ -5467,6 +5467,7 @@
       if (c.firstElementChild || (c.textContent || '').trim() || /^(svg|img|canvas|video|input)$/.test(c.localName)) continue;
       const cs = win.getComputedStyle(c);
       if (cs.position !== 'absolute' || cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.9) continue;
+      if (cs.maskImage && cs.maskImage !== 'none') continue; // the button's icon (svelte.dev)
       const bg = Color.parse(cs.backgroundColor);
       if (!bg || bg.a < 0.9) continue;
       r = r || el.getBoundingClientRect();
@@ -8424,6 +8425,7 @@
   }
   function isLogoNamed(el) {
     if (/logo/i.test(`${el.id} ${el.getAttribute('class') || ''}`)) return true;
+    if (el.localName === 'a' && !(el.textContent || '').trim() && isHomeAddress(el.getAttribute('href') || '#', el.ownerDocument.location.href)) return true; // svelte.dev
     // Framer's class names say nothing: the name of the layer does, or the link home around it (gocardless.com).
     const a = el.closest && el.closest('a, [data-framer-name]');
     return !!a && (/\blogo\b/i.test(a.getAttribute('data-framer-name') || '') || (a.localName === 'a' && /\b(logo|home ?page)\b/i.test(a.getAttribute('aria-label') || '')));
@@ -8532,8 +8534,9 @@
     if (s === 'cover') return fit(Math.max(box.w / nat.w, box.h / nat.h));
     if (s === 'contain' || (/^auto( auto)?$/.test(s) && nat.ratio)) return fit(Math.min(box.w / nat.w, box.h / nat.h));
     if (/^auto( auto)?$/.test(s)) return fit(1);
-    const [a, b = 'auto'] = s.split(/\s+/);
-    const len = (v, whole) => (/^[\d.]+px$/.test(v) ? parseFloat(v) : /^[\d.]+%$/.test(v) ? parseFloat(v) / 100 * whole : null);
+    const [a, b = 'auto'] = s.replace(/calc\(([\d.]+)% ([+-]) ([\d.]+)px\)/g, 'calc:$1:$2$3').split(/\s+/);
+    const calc = (v, whole) => { const [, pc, px] = v.split(':'); return Math.max(0, parseFloat(pc) / 100 * whole + parseFloat(px)); };
+    const len = (v, whole) => (v.startsWith('calc:') ? calc(v, whole) : /^[\d.]+px$/.test(v) ? parseFloat(v) : /^[\d.]+%$/.test(v) ? parseFloat(v) / 100 * whole : null);
     const w = len(a, box.w), h = len(b, box.h);
     if (w === null && h === null) return null;
     return { w: w === null ? h * nat.w / nat.h : w, h: h === null ? w * nat.h / nat.w : h };
@@ -8543,7 +8546,7 @@
    * there is nothing to change: it shows on `ground` already, has light parts of its own (made to be seen on
    * itself), several vivid colors (a flag) or a photo inside. What a mask or clip draws is not paint.
    */
-  function lightenInlineSvg(text, ground, mapInk) {
+  function lightenInlineSvg(text, ground, mapInk, wordmark = false) { // wordmark: a sign in one vivid color with white in it, beside dark letters (svelte.dev)
     if (!/<svg\b/i.test(text) || /<(image|foreignObject|script)\b/i.test(text)) return null;
     text = text.replace(/\sfill\s*=\s*(["'])[0-9a-f]{3,8}\1/gi, ''); // no '#': not a color, so black (playwright.dev's Discord sign)
     const parts = text.split(/(<(?:mask|clipPath)\b[\s\S]*?<\/(?:mask|clipPath)\s*>)/i);
@@ -8562,7 +8565,7 @@
       changed = true;
       return head + mapInk(Color.toCss(c), c);
     }))).join('');
-    if (light || vivid.size > 1) return null;
+    if ((light && !(wordmark && vivid.size === 1)) || vivid.size > 1) return null;
     // Shapes without a paint of their own are black.
     const root = /<svg\b[^>]*>/i.exec(out);
     const black = { r: 0, g: 0, b: 0, a: 1 };
@@ -8609,7 +8612,7 @@
       const small = (w, h) => (w <= INLINE_ICON_MAX && h <= INLINE_ICON_MAX) || (box.logo && w <= INLINE_LOGO_MAX_W && h <= INLINE_LOGO_MAX_H);
       if (!small(d.w, d.h) || (!/no-repeat/.test(repeats[at % repeats.length]) && !small(box.w, box.h))) return all;
       found++;
-      const made = mapInk && lightenInlineSvg(text, ground, mapInk);
+      const made = mapInk && lightenInlineSvg(text, ground, mapInk, !!box.logo && nat.w >= 2.5 * nat.h);
       if (!made) return all;
       changed = true;
       return Color.cssUrl('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(made));
