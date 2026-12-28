@@ -5874,6 +5874,28 @@
     return true;
   }
 
+  /**
+   * Pure (4.210): a dark ground that runs, down or up, into the light color of the box itself (the end of element.io).
+   * That box is dark on our page, so the light end would stop at a hard edge.
+   */
+  function isRampToPaper(data, w, h, paper) {
+    if (!paper || paper.a < 0.9 || Color.luminance(paper) < 0.7 || w < 4 || h < 8) return false;
+    const at = (x, y) => { const i = (y * w + x) * 4; return { r: data[i], g: data[i + 1], b: data[i + 2], a: data[i + 3] }; };
+    const near = (c) => Math.max(Math.abs(c.r - paper.r), Math.abs(c.g - paper.g), Math.abs(c.b - paper.b)) <= 16;
+    const up = near(at(0, 0));
+    // Every column goes from dark to the paper color without turning back; the edge may be curved.
+    for (let x = 0; x < w; x++) {
+      let last = -1;
+      for (let i = 0; i < h; i++) {
+        const c = at(x, up ? h - 1 - i : i);
+        const l = Color.luminance(c);
+        if (c.a < 250 || l < last - 0.01 || (i === 0 && l > DARK_GROUND_LUM) || (i === h - 1 && !near(c))) return false;
+        last = l;
+      }
+    }
+    return true;
+  }
+
   function classifyIconPixels(data, w, h) {
     const total = w * h;
     let transparent = 0;
@@ -8130,7 +8152,7 @@
             if (!light && !crop) notStrips.add(abs.href);
             return finish(light ? { light } : false);
           }
-          drop = isLightTexturePixels(data);
+          drop = isLightTexturePixels(data) || (/no-repeat/.test(repeat) && isRampToPaper(data, TEXTURE_SAMPLE, TEXTURE_SAMPLE, Color.parse(getState(doc).origBgCss.get(el) || '')));
           // A product photo beside the headline: only the part under the dark texts is light (sparkfun.com's slides).
           if (!drop && !light && !crop && /^cover$/.test(cs.backgroundSize)) {
             const texts = darkTextsOn(el, doc.defaultView, getState(doc).textColor);
@@ -8658,8 +8680,13 @@
    */
   function darkPatternLayers(value, mapBg) {
     return value.replace(/url\((?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\)/g, (all, a, b) => {
-      const text = inlineSvgText((a === undefined ? b : a).replace(/\\(.)/g, '$1'));
-      if (!text || /<(image|text)\b/i.test(text)) return all;
+      const given = inlineSvgText((a === undefined ? b : a).replace(/\\(.)/g, '$1'));
+      if (!given || /<(image|text)\b/i.test(given)) return all;
+      // Paper written in the root's own style (nixos.org's hero repeats the section's blue there, 4.210) is ground as well.
+      const text = given.replace(/(<svg\b[^>]*?\sstyle=)(["'])([^"']*)\2/i, (tag, head, q, style) => head + q + style.replace(/((?:^|;)\s*background(?:-color)?\s*:\s*)(#[0-9a-f]{3,8}|rgba?\([^)]*\)|white)(?=\s*(?:;|$))/gi, (part, name, css) => {
+        const c = svgColor(css);
+        return c && c.a > 0.5 ? name + mapBg(Color.toCss(c), c) : part;
+      }) + q);
       const paint = (tag, name) => { const m = new RegExp('\\s' + name + '=(["\'])([^"\']*)\\1', 'i').exec(tag); return m && svgColor(m[2].trim()); };
       const pale = (c) => !!c && c.a > 0.5 && Color.rgbToOklch(c).l >= GROUND_FILL_L && Color.rgbToOklch(c).c <= MID_GROUND_MAX_C;
       const parts = text.split(/(<(?:mask|clipPath)\b[\s\S]*?<\/(?:mask|clipPath)\s*>)/i); // the odd ones paint nothing
@@ -8670,7 +8697,7 @@
       const first = (/<(?:path|rect|circle|ellipse|polygon)\b[^>]*>/i.exec(paints) || [''])[0];
       const sheet = (paints.match(/<rect\b[^>]*>/gi) || []).some((t) => pale(paint(t, 'fill')) && ((/\swidth=["']100%["']/i.test(t) && /\sheight=["']100%["']/i.test(t)) ||
         (t === first && !!view && !/\stransform=/i.test(t) && !parseFloat(side(t, 'x')) && !parseFloat(side(t, 'y')) && coversViewBox(side(t, 'width'), side(t, 'height'), view))));
-      if (!sheet) return all;
+      if (!sheet) return text === given ? all : Color.cssUrl('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text));
       const out = parts.map((p, i) => (i % 2 ? p : p.replace(/mix-blend-mode\s*:\s*multiply/gi, 'opacity:0.35').replace(/(\s(fill|stroke)=)(["'])([^"']*)\3/gi, (part, head, name, q, css) => {
         const c = svgColor(css.trim());
         if (!pale(c)) return part;
@@ -9163,7 +9190,7 @@
 
   const api = {
     addsCanvas, isUnderTitle, shadowOf, showsItsCopy, invertedLogo, isFaintDecor, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isBandedField, brightGradient, maskedAway, lightenInlineSvg, isMeterFill, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, isTallIcon, pictureInSvg, isPictureStrip, isCardBand, onLightCards, isLoneSign, isInkDrawing, isNightGradient, tintedPaper, whitenPaper, isFlatWhiteLogo, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    glyphOnSvgShape, isTallIcon, pictureInSvg, isPictureStrip, isRampToPaper, isCardBand, onLightCards, isLoneSign, isInkDrawing, isNightGradient, tintedPaper, whitenPaper, isFlatWhiteLogo, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 

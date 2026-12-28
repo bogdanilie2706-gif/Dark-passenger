@@ -389,3 +389,13 @@ test('darkPatternLayers: a white first shape in numbers is a sheet too, the one 
   assert.match(out, /<clipPath id='c'><rect width='384' height='236' fill='white'/);
   for (const s of [wave + clip, wave + "<rect width='384' height='236' fill='white'/>", "<rect width='38' height='23' fill='white'/>" + wave]) assert.strictEqual(darkPatternLayers(svg(s), () => 'red'), svg(s));
 });
+
+test('darkPatternLayers: paper in the root style of an inline SVG follows the box (nixos.org, 4.210)', () => {
+  const { darkPatternLayers } = require('../lib/apply.js');
+  const svg = (style) => 'url("data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" style="' + style + '" viewBox="0 0 9 9"><path d="M0 0L9 9" style="stroke:#fff"/></svg>').toString('base64') + '")';
+  const out = decodeURIComponent(darkPatternLayers(svg('background-color:#3b5487;opacity:.3'), () => 'rgb(25, 48, 95)'));
+  assert.match(out, /background-color:rgb\(25, 48, 95\);opacity:\.3/);
+  assert.match(out, /stroke:#fff/, 'the lines stay');
+  const none = svg('opacity:.3');
+  assert.strictEqual(darkPatternLayers(none, () => 'red'), none);
+});

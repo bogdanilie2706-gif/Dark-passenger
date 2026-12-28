@@ -80,3 +80,20 @@ test('isCardBand / onLightCards: a pale band behind light cards is dimmed (data.
   const themed = band(['rgb(38, 38, 37)', 'rgb(38, 38, 37)', 'rgb(38, 38, 37)']);
   assert.strictEqual(onLightCards(themed.el, win, new Map(themed.cards.map((c) => [c, white]))), true, 'on a second pass');
 });
+
+test('isRampToPaper: a dark ground running into the light box is dropped (element.io, 4.210)', () => {
+  const { isRampToPaper } = require('../lib/apply.js');
+  const white = { r: 255, g: 255, b: 255, a: 1 };
+  const picture = (rowColor) => {
+    const d = new Uint8ClampedArray(24 * 24 * 4);
+    for (let y = 0; y < 24; y++) for (let x = 0; x < 24; x++) d.set([...rowColor(y, x), 255], (y * 24 + x) * 4);
+    return d;
+  };
+  const ramp = (y) => (y < 10 ? [16, 19, 23] : [16, 19, 23].map((v) => Math.round(v + (254 - v) * (y - 10) / 13)));
+  assert.strictEqual(isRampToPaper(picture(ramp), 24, 24, white), true);
+  assert.strictEqual(isRampToPaper(picture((y) => ramp(23 - y)), 24, 24, white), true, 'upwards');
+  assert.strictEqual(isRampToPaper(picture(ramp), 24, 24, { r: 20, g: 20, b: 20, a: 1 }), false, 'a dark box');
+  assert.strictEqual(isRampToPaper(picture((y, x) => (x === 5 ? [200, 30, 30] : ramp(y))), 24, 24, white), false, 'a photo');
+  assert.strictEqual(isRampToPaper(picture((y, x) => ramp(Math.min(23, y + Math.round(3 * Math.sin(x / 8))))), 24, 24, white), true, 'a curved edge');
+  assert.strictEqual(isRampToPaper(picture(() => [16, 19, 23]), 24, 24, white), false, 'no light end');
+});
