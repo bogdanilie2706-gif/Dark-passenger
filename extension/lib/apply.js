@@ -94,6 +94,7 @@
         bgPics: new WeakSet(), // elements read with a url() background (for applyBgLogos)
         bgQueue: [], // the new ones of these, for queueBgLogos
         sprites: new Map(), // address of an external <use> picture -> { els } while it loads, then { dark } (darkSpriteUse)
+        fadedPics: new WeakSet(), // light pictures a mask fades into the page, dimmed
         darkTextOn: new Set(), // photos with dark texts kept on them
         photoLogos: new Set(), // changed dark logos, which may stand on such a photo
         lightLogos: new Set(), // changed logos with light parts, looked at again when the bar under them is read (madeForDark)
@@ -1332,6 +1333,15 @@
     };
     // `ownBg`: the background of el itself does not count as a card between it and the photo.
     let onMedium = null; // the one found last
+    let fadedUnder = null; // the one that a mask fades out under the text asked about last
+    // A light picture that fades into the page (fly.io's hero): the page under it is dark now, so its dark title could
+    // not be read there. It is dimmed like a backdrop and the texts on it get our light colors.
+    const dimFaded = (m) => {
+      st.fadedPics.add(m);
+      const write = ['filter', fadedFilter(win.getComputedStyle(m).filter)];
+      if (jobOf.has(m)) jobOf.get(m).push(write);
+      else { const w = [write]; jobs.push([m, w]); jobOf.set(m, w); }
+    };
     const onOpaqueMedia = (el, ownBg) => {
       if (!cardMedia) {
         cardMedia = [];
@@ -1354,6 +1364,7 @@
         if (veiled(p, pcs, r) || plateBefore(p, r, win, veiled) || panelOf(p, r)) return false;
       }
       if (veiledFrame(m, el, r)) return false;
+      if (st.fadedPics.has(m) || maskedAway(win.getComputedStyle(m), b, r)) { fadedUnder = m; return false; }
       onMedium = m;
       if (m.localName === 'video') return true;
       let data = mediaAlpha.get(m);
@@ -1534,6 +1545,8 @@
             // ... or by an empty box under the label (sanity.io, 4.113).
             const face = isButtonEl(el) && el.firstElementChild ? buttonFace(el, win) : null;
             if (face) ctaBg = face.bg;
+            // ... or a gradient between two bright colors (pnpm.io's orange "Read the docs" went brown with a gray label).
+            if (!ctaBg && /^linear-gradient\(/.test(cs.backgroundImage) && isButtonEl(el)) ctaBg = brightGradient(cs.backgroundImage, Color.parse(originalTextColor(st, win, pEl0, cs.color)));
             const labelCss = ctaBg ? originalTextColor(st, win, pEl0, cs.color) : '';
             const label = ctaBg && Color.parse(labelCss);
             // A see-through button straight on a photo: the photo stays as it is, so the button and its label still fit it
@@ -1739,7 +1752,8 @@
               const anchor = role === 'bg' && own && own.a > 0.5 ? evenGradientAnchor(img, own) : null;
               // The written color, not the mapped one: a raised button (gocardless.com's "Get started") had vanished under its gradient.
               const put = anchor && writes.find((w) => w[0] === 'background-color');
-              const anchorOut = anchor ? (put && Color.parse(put[1])) || Color.parse(mapCached('bg', bgCss, own, null).css) : null;
+              const putBg = put ? Color.parse(put[1]) : null; // body's can be 'transparent' (inkscape.org went black)
+              const anchorOut = anchor ? (putBg && putBg.a > 0.5 ? putBg : null) || Color.parse(mapCached('bg', bgCss, own, null).css) : null;
               const mapped = Color.replaceColors(img, (css) => {
                 const c = Color.parse(css);
                 if (!c) return css;
@@ -1920,6 +1934,7 @@
           // Dark text on a picture that stays: the designer's color where it can be read, not a gray at the limit (cdep.ro).
           const own = bgEff && bgEff.picture ? Color.parse(colorCss) : null;
           const onPicture = !!own && own.a === 1 && Color.contrast(own, bgEff) >= 4.5;
+          fadedUnder = null;
           if (!onFace && (boxless || stays || (tc0 && bgEff && bgEff.mixed) || onPicture || (!offPhoto && ((tc0 && overMedia(el)) || (ownText ? onOpaqueMedia(el) : iconOnMedia(el)))))) { // text first: the photo check reads the layout (4.104)
             // Written out, so a remapped wrapper's color is not inherited instead.
             writes.push(['color', colorCss]);
@@ -1929,6 +1944,7 @@
             if (!boxless && !st.photoSeen.has(el) && st.photoText.size < PALE_MAX) st.photoText.add(el);
           } else {
             st.keptOnMedia.delete(el);
+            if (ownText && fadedUnder && !st.fadedPics.has(fadedUnder) && Color.rgbToOklch(Color.parse(colorCss)).l < 0.5) dimFaded(fadedUnder);
             if (tc0 && doc.readyState !== 'complete' && st.paleText.size < PALE_MAX && isPaleOn(tc0, originalParentBg(st, win, el))) st.paleText.add(el);
             if (!loose.has(el) || !loose.get(el).color) addText('color', colorCss);
           }
@@ -2082,6 +2098,7 @@
           // Made for a dark bar (gsmarena.com's white logo), it stays see-through.
           if (/^(object|embed)$/.test(name) && /svg/i.test((el.getAttribute('type') || '') + (el.getAttribute('data') || el.getAttribute('src') || '')) &&
             Color.rgbToOklch(originalParentBg(st, win, el)).l < 0.6) writes.push(['color-scheme', 'light']);
+          if (name === 'img' && st.fadedPics.has(el)) writes.push(['filter', fadedFilter(cs.filter)]); // read again
           if (writes.length) { jobs.push([el, writes, hasTransition(cs) ? motionOnly(cs.transitionProperty) : ""]); jobOf.set(el, writes); }
           const into = up && shadowOf(up); // not pEl0: that is the host for its inner elements too
           if (into && forcesSlotted(into)) {
@@ -4290,10 +4307,24 @@
     return stopAt(parts, len, Math.max(0, Math.min(1, 0.5 + (x * sin - y * cos) / len)));
   }
 
+  const fadedFilter = (own) => (own && own !== 'none' ? own + ' ' : '') + 'brightness(0.42) saturate(1.2)';
+  /** Pure: does the mask of a picture in the box `b` let the page through under a part of the text `r`? Straight gradients only. */
+  function maskedAway(cs, b, r) {
+    const img = String(cs.maskImage || '');
+    if (!img.includes('gradient(')) return false;
+    const layers = splitTop(img, (ch) => ch === ',').map((x) => x.trim());
+    if (layers.length > 1 && !/^intersect(, *intersect)*$/.test(String(cs.maskComposite || ''))) return false;
+    return [0.02, 0.5, 0.98].some((k) => {
+      const x = r.left + (r.right - r.left) * k;
+      return layers.reduce((a, l) => { const c = gradientAt(l, b, { left: x, right: x, top: r.top, bottom: r.bottom }); return a * (c ? c.a : 1); }, 1) < 0.7;
+    });
+  }
+
   /** Pure: the color `at` (0-1) of the way along a gradient of length `len` px, from its color stops as CSS texts; null when one can't be read. */
   function stopAt(parts, len, at) {
     const stops = [];
-    for (const part of parts) {
+    for (const raw of parts) {
+      const part = raw.replace(/\b(min|max)\(\s*([\d.]+)%\s*,\s*([\d.]+)px\s*\)/g, (all, f, pc, px) => Math[f](pc / 100 * len, Number(px)) + 'px');
       const q = /^(.*?\)|\S+)((?:\s+-?[\d.]+(?:%|px))*)$/.exec(part);
       const c = q && Color.parse(q[1]);
       if (!c) return null;
@@ -5103,6 +5134,12 @@
     if (lo.l >= CTA_WHITE_LABEL_L && lo.c < 0.05) return Color.contrast(light, label) >= CTA_WHITE_MIN_CONTRAST;
     if (lo.l > CTA_LABEL_MAX_L) return false;
     return Color.contrast(light, label) >= 4.5;
+  }
+
+  /** Pure: the first color of a gradient whose every color is one of a bright button under this label, else null. */
+  function brightGradient(img, label) {
+    const stops = label ? Color.extractColors(img).map((x) => Color.parse(x.css)) : [];
+    return stops.length > 1 && stops.every((c) => c && keepsBrightCta(c, label)) ? stops[0] : null;
   }
 
   // A border drawn as a strong outline on the light page (python.org's black 2px button and banner
@@ -8496,6 +8533,7 @@
    */
   function lightenInlineSvg(text, ground, mapInk) {
     if (!/<svg\b/i.test(text) || /<(image|foreignObject|script)\b/i.test(text)) return null;
+    text = text.replace(/\sfill\s*=\s*(["'])[0-9a-f]{3,8}\1/gi, ''); // no '#': not a color, so black (playwright.dev's Discord sign)
     const parts = text.split(/(<(?:mask|clipPath)\b[\s\S]*?<\/(?:mask|clipPath)\s*>)/i);
     const colorOf = (css) => Color.parse(PAINT_NAMES[css.toLowerCase()] || css);
     const isDark = (c) => c.a > 0 && Color.contrast({ r: c.r, g: c.g, b: c.b, a: 1 }, ground) < INLINE_MIN_CONTRAST;
@@ -8861,7 +8899,7 @@
   }
 
   const api = {
-    addsCanvas, isUnderTitle, shadowOf, invertedLogo, isFaintDecor, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isBandedField, isMeterFill, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
+    addsCanvas, isUnderTitle, shadowOf, invertedLogo, isFaintDecor, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isBandedField, brightGradient, maskedAway, lightenInlineSvg, isMeterFill, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
     glyphOnSvgShape, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
