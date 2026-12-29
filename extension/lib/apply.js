@@ -1246,8 +1246,16 @@
         // A strong black or white button that would melt into the page now (4.113, sanity.io).
         if (!around || light.a < 1 || !(isButtonEl(el) || (el.parentElement && isButtonEl(el.parentElement)))) return m;
         const mp = Color.parse(m.css);
-        if (!mp || Color.contrast(mp, around) >= PLAIN_BTN_MIN_CONTRAST || !isSmallLabeled(el, vw, vh)) return m;
-        const out = liftPlainButton(light, originalParentBg(st, win, el), mp, around);
+        if (!mp) return m;
+        let lightAround = null;
+        if (Color.contrast(mp, around) >= PLAIN_BTN_MIN_CONTRAST) {
+          // Over a gradient `around` is one of its ends; the panel's own dark color may be what the button stands on (1password.com).
+          lightAround = originalParentBg(st, win, el);
+          if (!lightAround || Color.luminance(lightAround) >= DARK_GROUND_LUM || Color.contrast(mp, lightAround) >= PLAIN_BTN_MIN_CONTRAST) return m;
+          around = lightAround;
+        }
+        if (!isSmallLabeled(el, vw, vh)) return m;
+        const out = liftPlainButton(light, lightAround || originalParentBg(st, win, el), mp, around);
         return out === mp ? m : { same: false, css: Color.toCss(out) };
       }
       const mp = Color.parse(m.css);
