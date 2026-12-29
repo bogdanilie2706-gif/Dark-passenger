@@ -213,13 +213,74 @@
       "url": "https://glovoapp.com/en",
       "label": "Food delivery (yellow hero with a wave) · no dark theme"
     },
-    {"url": "https://planetscale.com/", "label": "Database product, wall of customer logos (new)"},
-    {"url": "https://www.flixbus.com/", "label": "Bus travel (new)"},
-    {"url": "https://prometheus.io/", "label": "Monitoring tool, dotted background (new)"},
-    {"url": "https://gocardless.com/", "label": "Payments, cookie box in a closed component (new)"},
-    {"url": "https://www.influxdata.com/", "label": "Time series database (new)"},
-    {"url": "https://www.litera.ro/", "label": "Book shop (new)"},
-    {"url": "https://data.gov/", "label": "US open data portal (new)"}
+    {
+      "url": "https://planetscale.com/",
+      "label": "Database product, wall of customer logos (new)"
+    },
+    {
+      "url": "https://www.flixbus.com/",
+      "label": "Bus travel (new)"
+    },
+    {
+      "url": "https://prometheus.io/",
+      "label": "Monitoring tool, dotted background (new)"
+    },
+    {
+      "url": "https://gocardless.com/",
+      "label": "Payments, cookie box in a closed component (new)"
+    },
+    {
+      "url": "https://www.influxdata.com/",
+      "label": "Time series database (new)"
+    },
+    {
+      "url": "https://www.litera.ro/",
+      "label": "Book shop (new)"
+    },
+    {
+      "url": "https://data.gov/",
+      "label": "US open data portal (new)"
+    },
+    {
+      "url": "https://preactjs.com/",
+      "label": "JavaScript library (big white logo on a purple band) · no dark theme"
+    },
+    {
+      "url": "https://www.11ty.dev/",
+      "label": "Site generator (white lettering on a green band) · no dark theme"
+    },
+    {
+      "url": "https://budibase.com/",
+      "label": "App builder (black wordmark, customer logos) · no dark theme"
+    },
+    {
+      "url": "https://heap.io/",
+      "label": "Analytics product (buttons drawn in layers, gradients) · no dark theme"
+    },
+    {
+      "url": "https://1password.com/",
+      "label": "Password manager (buttons on a gradient) · no dark theme"
+    },
+    {
+      "url": "https://mixpanel.com/",
+      "label": "Analytics product (logo in a drawing layer) · no dark theme"
+    },
+    {
+      "url": "https://n8n.io/",
+      "label": "Automation tool (dotted pattern, consent switches) · no dark theme"
+    },
+    {
+      "url": "https://www.convex.dev/",
+      "label": "Database for apps (cards, code) · no dark theme"
+    },
+    {
+      "url": "https://umami.is/",
+      "label": "Web statistics (light panels, icons) · no dark theme"
+    },
+    {
+      "url": "https://www.pendo.io/",
+      "label": "Product analytics (pink header, photos) · no dark theme"
+    }
   ],
   "ownDark": [
     {
