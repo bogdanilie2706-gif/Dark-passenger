@@ -815,6 +815,7 @@ test('isInkDot: a small round dot in the text color is a glyph, a dot of another
   assert.strictEqual(A.isInkDot(4, 4, '0px', white, white), false);
   assert.strictEqual(A.isInkDot(4, 4, '50%', { r: 230, g: 0, b: 0, a: 1 }, white), false);
   assert.strictEqual(A.isInkDot(16, 16, '50%', white, white), false);
+  assert.strictEqual(A.isInkDot(10, 10, '50%', white, white, 16), true); // drawn by a pseudo-element: the knob of a switch (n8n.io)
 });
 
 test('isSmallDot: the dots and the pill of a slider, not a bar or a square (4.190, italiarail.com)', () => {
@@ -1032,4 +1033,12 @@ test('a drawing layer inside a link named logo is a logo (mixpanel.com)', () => 
   assert.ok(A.isLogoNamed(layer({ 'aria-label': 'Mixpanel logo - linking back to homepage' })));
   assert.ok(!A.isLogoNamed(layer({ 'aria-label': 'Pricing' })));
   assert.ok(!A.isLogoNamed(node('div', { 'data-framer-name': 'Vector' }, null)));
+});
+
+test('the gray dots of an SVG pattern are a texture, not ink (n8n.io)', () => {
+  const [dot, page, box] = [{ r: 217, g: 217, b: 217, a: 1 }, { r: 250, g: 250, b: 250, a: 1 }, { width: 1280, height: 884 }];
+  assert.ok(A.isFaintDecor(dot, page, box, true));
+  assert.ok(!A.isFaintDecor(dot, page, box, false));
+  assert.ok(!A.isFaintDecor({ r: 120, g: 120, b: 120, a: 1 }, page, box, true));
+  assert.ok(!A.isFaintDecor(dot, page, { width: 24, height: 24 }, true));
 });

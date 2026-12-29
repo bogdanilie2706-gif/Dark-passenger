@@ -2043,7 +2043,7 @@
                 if (line && line.a > 0.5 && Color.contrast(line, c) >= 4.5 && Color.contrast(c, originalParentBg(st, win, el)) < 1.2) {
                   writes.push(['fill', cs.fill]); // drawn in lines, its fill is the ground (freecodecamp.org's globe became a disc)
                 } else if (under && isToneOnTone(c, under)) writes.push(['fill', Color.toCss(shiftLike(bgEff, under, c))]);
-                else if (c && Color.luminance(c) >= 0.75 && isFaintDecor(c, originalParentBg(st, win, el), svgRootBox(el))) {
+                else if (c && Color.luminance(c) >= 0.45 && isFaintDecor(c, originalParentBg(st, win, el), svgRootBox(el), !!el.closest('pattern'))) {
                   writes.push(['fill', mapCached('border', cs.fill, c, null).css]);
                 }
                 else addText('fill', cs.fill);
@@ -2051,7 +2051,8 @@
             }
             const marker = !from.stroke && el.localName === 'path' && isMarkerStroke(cs, win.getComputedStyle(el.ownerSVGElement || el));
             if (marker) writes.push(['stroke', mapCached('bg', cs.stroke, Color.parse(cs.stroke), null).css]);
-            else if (!from.stroke && el.localName === 'circle' && cs.fill === 'none' && hasRingOnTop(el) && isRingTrack(Color.parse(cs.stroke), originalParentBg(st, win, el))) {
+            else if (!from.stroke && el.localName === 'circle' && cs.fill === 'none' && hasRingOnTop(el) && isRingTrack(Color.parse(cs.stroke), originalParentBg(st, win, el)) ||
+              !from.stroke && el.closest('pattern') && isFaintDecor(Color.parse(cs.stroke), originalParentBg(st, win, el), svgRootBox(el), true)) { // the lines of a grid
               writes.push(['stroke', mapCached('border', cs.stroke, Color.parse(cs.stroke), null).css]);
             } else if (!from.stroke) addText('stroke', cs.stroke);
             for (const [name, css] of usePaintVars(el, cs)) addText(name, css);
@@ -2172,6 +2173,8 @@
                 m = { same: true, css: pbgCss }; // half of a white X on a dimmed page (jetbrains.com's consent box)
               } else if (glyph || isIconBar(parseFloat(ps.width), parseFloat(ps.height), pbg, bg && bg.a >= 0.99 && !iconBar ? bg : originalParentBg(st, win, el), ps.transform !== 'none' ? 5 : 8)) {
                 m = mapCached('text', pbgCss, pbg, bgEff); // a bar of an icon drawn by a pseudo (4.92)
+              } else if (content === '""' && !(el.textContent || '').trim() && (!bg || bg.a === 0) && isInkDot(parseFloat(ps.width), parseFloat(ps.height), ps.borderTopLeftRadius, pbg, Color.parse(colorCss), 16)) {
+                m = mapCached('text', pbgCss, pbg, bgEff); // the dark knob of a switch that is off, a bullet (n8n.io's cookie box)
               } else if (isSmallDot(parseFloat(ps.width), parseFloat(ps.height), ps.borderRadius) && content === '""' && !(el.textContent || '').trim() &&
                 (!bg || bg.a === 0) && Color.rgbToOklch(Color.parse(colorCss) || pbg).l >= 0.8 && Color.rgbToOklch(pbg).l >= 0.6) {
                 m = { same: true, css: pbgCss }; // made for the dark ground the light text stands on, here a photo (4.190)
@@ -4282,6 +4285,8 @@
     const boxes = new Map(); // box around the template -> its elements
     for (const el of elements) {
       if (el.namespaceURI !== SVG_NS || !el.closest) continue;
+      const tile = el.closest('pattern');
+      if (tile && tile.localName === 'pattern' && !tile.closest('symbol')) continue; // painted where it is written, not through <use> (n8n.io's dots)
       let tpl = null;
       for (let t = el.closest('symbol, defs'); t; t = t.parentElement && t.parentElement.closest('symbol, defs')) tpl = t;
       const box = tpl && tpl.parentElement;
@@ -4465,10 +4470,10 @@
    * Pure: a big drawing hardly seen on its light page (prometheus.io's field of light gray dots) is a pattern, not ink:
    * as text it stayed light gray, a bright raster over the title. White on white is left to the other rules. Unit-tested.
    */
-  function isFaintDecor(c, under, box) {
+  function isFaintDecor(c, under, box, tile) { // tile: a shape of a <pattern>, repeated all over: a texture up to a stronger gray (n8n.io)
     if (!c || !under || c.a < 0.99 || !box || box.width < DECOR_MIN || box.height < DECOR_MIN || Color.luminance(under) < 0.8) return false;
     const k = Color.contrast(c, under);
-    return k >= 1.03 && k <= 1.25;
+    return k >= 1.03 && k <= (tile ? 1.8 : 1.25) && (tile || Color.luminance(c) >= 0.75);
   }
   function svgRootBox(el) {
     let root = el;
@@ -4848,8 +4853,8 @@
     return w >= 4 && w <= 24 && h >= 4 && h <= 12 && (/%/.test(radius) ? rad >= 50 : rad >= h / 2);
   }
   /** Pure: a small round dot in the text's own color, like the three dots of a menu button (zoo.ch, 4.189): a glyph. Unit-tested. */
-  function isInkDot(w, h, radius, color, ink) {
-    if (!(w >= 2 && h >= 2 && w <= 8 && h <= 8) || Math.abs(w - h) > 1 || !color || !ink || color.a < 0.5) return false;
+  function isInkDot(w, h, radius, color, ink, max = 8) {
+    if (!(w >= 2 && h >= 2 && w <= max && h <= max) || Math.abs(w - h) > 1 || !color || !ink || color.a < 0.5) return false;
     if (!(/%/.test(radius) ? parseFloat(radius) >= 50 : parseFloat(radius) >= w / 2)) return false;
     return color.r === ink.r && color.g === ink.g && color.b === ink.b;
   }
