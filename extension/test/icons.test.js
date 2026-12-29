@@ -1047,3 +1047,14 @@ test('paddedSize: a box made high by its padding alone', () => {
   assert.deepStrictEqual(A.paddedSize({ boxSizing: 'content-box', width: '10px', height: '0px', paddingTop: '0px', paddingBottom: '10px', paddingLeft: '0px', paddingRight: '0px' }), [10, 10]);
   assert.deepStrictEqual(A.paddedSize({ boxSizing: 'border-box', width: '10px', height: '12px', paddingTop: '4px', paddingBottom: '4px', paddingLeft: '0px', paddingRight: '0px' }), [10, 12]);
 });
+
+test('classifyIconPixels: a heavy wordmark in one near-black ink is turned light (budibase.com)', () => {
+  const make = (w, h, rgb, clear) => {
+    const d = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) d.set([...rgb, i % 100 < clear * 100 ? 0 : 255], i * 4);
+    return A.classifyIconPixels(d, w, h);
+  };
+  assert.strictEqual(make(110, 16, [38, 37, 30], 0.26).invert, true);
+  assert.strictEqual(make(110, 16, [38, 37, 30], 0.1).invert, false); // a dark plate with a hole
+  assert.strictEqual(make(40, 40, [38, 37, 30], 0.26).invert, false); // a sign, perhaps on a plate of its own
+});
