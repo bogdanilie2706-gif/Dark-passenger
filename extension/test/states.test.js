@@ -121,3 +121,13 @@ test('cutOffFrom: a text waiting outside its slider is not on the picture beside
   assert.strictEqual(A.cutOffFrom(name(node({ overflow: 'hidden' }, [66, 410, 591, 640], page, [pic])), pic, win, photo), false); // a slider that holds both
   assert.strictEqual(A.cutOffFrom(name(node({ overflow: 'hidden' }, [66, 410, 591, 640], page), { position: 'absolute' }), pic, win, photo), false); // does not cut an absolute text
 });
+
+test('quietFace: a pale gray button keeps a small step to the dark ground (mixpanel.com, convex.dev, 4.213)', () => {
+  const g = (v, a = 1) => ({ r: v, g: v, b: v, a });
+  const out = A.quietFace(g(0, 0.07), g(255), g(0, 0.07), g(14));
+  assert.ok(out && out.r > 24 && out.r < 50, JSON.stringify(out));
+  assert.ok(A.quietFace(g(229), g(247), g(25), g(27)));
+  assert.strictEqual(A.quietFace(g(255), g(255), g(14), g(14)), null); // the page's own color: nothing to see before either
+  assert.strictEqual(A.quietFace(g(229), g(247), g(60), g(27)), null); // stands out already
+  assert.strictEqual(A.quietFace(g(0, 0.07), g(20), g(0, 0.07), g(14)), null); // on a dark panel
+});
