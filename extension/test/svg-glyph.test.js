@@ -288,3 +288,16 @@ test('drawingOf: the copy inside a <use> is a drawing of its own (planetscale.co
   assert.strictEqual(A.drawingOf({ ownerSVGElement: copy, getRootNode: () => ({}) }), outer);
   assert.strictEqual(A.drawingOf({ ownerSVGElement: null }), null);
 });
+
+test('isWhiteSign: a white logo or lettering on a colored ground is ink, a cloud is not (preactjs.com, 11ty.dev)', () => {
+  const c = (r, g, b) => ({ r, g, b, a: 1 });
+  const el = (d, label) => ({ localName: 'path', getAttribute: () => d, ownerSVGElement: { getAttribute: () => label, querySelector: () => null } });
+  const white = c(255, 255, 255), purple = c(103, 58, 184);
+  assert.strictEqual(A.isWhiteSign(el('M0 0h9v9z', 'Preact Logo'), white, purple), true);
+  assert.strictEqual(A.isWhiteSign(el('M0 0h9zm2 2h9zM5 5h9zm7 0h2z', null), white, purple), true);
+  assert.strictEqual(A.isWhiteSign(el('M0 0c9 9 9 9 0 9z', null), white, purple), false);
+  assert.strictEqual(A.isWhiteSign(el('M0 0h9v9z', 'Logo'), white, c(255, 255, 255)), true); // the hero's color is on no parent
+  assert.strictEqual(A.isWhiteSign(el('M0 0h9zm2 2h9zM5 5h9zm7 0h2z', null), white, c(250, 250, 250)), false);
+  assert.strictEqual(A.isWhiteSign(el('M0 0h9v9z', 'Logo'), white, c(170, 170, 170)), false);
+  assert.strictEqual(A.isWhiteSign(el('M0 0h9v9z', 'Logo'), purple, white), false);
+});
