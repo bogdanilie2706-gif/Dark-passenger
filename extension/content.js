@@ -405,6 +405,21 @@
   const RECHECK_AFTER_LOAD_MS = 1500;
   const RECHECK_MAX_WAIT_MS = 2500; // from the first verdict, if `load` has not fired by then
 
+  const marksDark = () => [document.documentElement, document.body].some((el) => DPLightSide.marksDark(el));
+  const DARK_MARK_WATCH_MS = 20000;
+  const DARK_MARK_SETTLE_MS = 300;
+  /** Calls fn once when a script marks the light page as dark: payloadcms.com sets data-theme when React runs, seconds after load. */
+  function onMarkedDark(fn) {
+    if (marksDark()) return; // so named, yet it looks light
+    const watch = new MutationObserver(() => {
+      if (!marksDark()) return;
+      watch.disconnect();
+      setTimeout(fn, DARK_MARK_SETTLE_MS);
+    });
+    for (const el of [document.documentElement, document.body]) if (el) watch.observe(el, { attributes: true });
+    setTimeout(() => watch.disconnect(), DARK_MARK_WATCH_MS);
+  }
+
   function detectNative(enabled, late) {
     if (decided && !late) return;
     decided = true;
@@ -470,6 +485,7 @@
     }
     // Only the top frame records the verdict: a small transparent frame must not overwrite the site's.
     if (!isTop) return;
+    if (!late && !verdict.skip) onMarkedDark(() => detectNative(enabled, true));
     DPStorage.updateSite(area, host, Date.now(), (entry) => {
       const next = { ...entry, native: verdict.skip };
       if (!verdict.skip && entry.nativeSeen) delete next.native; // a light page of a dark site: every visit decides (4.160)

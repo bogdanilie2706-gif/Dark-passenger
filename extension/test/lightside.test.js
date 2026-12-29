@@ -30,3 +30,11 @@ test('lightenRules: nested media rules and color-scheme declarations (4.114)', (
   assert.equal(inner.media.mediaText, '(max-width: 0px)');
   assert.equal(root.style.v, 'light');
 });
+
+test('marksDark: a dark class or theme attribute on the page (payloadcms.com)', () => {
+  const el = (attrs) => ({ attributes: Object.entries(attrs).map(([name, value]) => ({ name, value })) });
+  assert.strictEqual(L.marksDark(el({ lang: 'en', 'data-theme': 'dark' })), true);
+  assert.strictEqual(L.marksDark(el({ class: 'js theme-dark' })), true);
+  assert.strictEqual(L.marksDark(el({ class: 'js', 'data-theme': 'light', 'data-dp-theme': 'dark' })), false);
+  assert.strictEqual(L.marksDark(null), false);
+});

@@ -145,7 +145,13 @@
     return { tidy, state };
   }
 
-  const api = { start, lightMedia, lightScheme, lightWord, lightClasses, lightenRules };
+  /** Pure: does the site mark this element (<html>, <body>) as dark, by a class or a theme attribute? Unit-tested. */
+  function marksDark(el) {
+    return !!el && Array.from(el.attributes || []).some((a) => (a.name === 'class' ? lightClasses(a.value) !== null
+      : THEME_ATTR.test(a.name) && !/^data-dp-/.test(a.name) && !!lightWord(a.value)));
+  }
+
+  const api = { start, marksDark, lightMedia, lightScheme, lightWord, lightClasses, lightenRules };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DPLightSide = api;
 })(typeof self !== 'undefined' ? self : this);
