@@ -2157,8 +2157,10 @@
             const pbg = Color.parse(pbgCss);
             if (pbg && pbg.a > 0) {
               const glyph = isMaskIcon(parseFloat(ps.width), parseFloat(ps.height), ps.maskImage) || (content === '""' && isCutIcon(ps)); // kth.se's menu icons (4.139)
-              let m = glyph ? null : liftIfButton(el, pbg, pbgCss, mapCached('bg', pbgCss, pbg, null), cs.color, pseudoFace && pseudoFace.css === pbgCss ? bgEff : null);
-              if (content === '""' && isLightSlash(ps, pbg) && (!bgEff || Color.rgbToOklch(bgEff).l < 0.5)) {
+              let m = glyph ? null : liftIfButton(el, pbg, pbgCss, mapCached('bg', pbgCss, pbg, null), cs.color, pseudoFace && pseudoFace.css === pbgCss ? around : null);
+              // Under a ::after in another color only its edge shows: the outline of the button (heap.io's "Contact Sales").
+              if (pseudo === '::before' && content === '""' && pseudoFace && pseudoFace.css !== pbgCss && Color.contrast(pbg, pseudoFace.bg) >= 3) m = mapCached('border', pbgCss, pbg, null);
+              else if (content === '""' && isLightSlash(ps, pbg) && (!bgEff || Color.rgbToOklch(bgEff).l < 0.5)) {
                 m = { same: true, css: pbgCss }; // half of a white X on a dimmed page (jetbrains.com's consent box)
               } else if (glyph || isIconBar(parseFloat(ps.width), parseFloat(ps.height), pbg, bg && bg.a >= 0.99 && !iconBar ? bg : originalParentBg(st, win, el), ps.transform !== 'none' ? 5 : 8)) {
                 m = mapCached('text', pbgCss, pbg, bgEff); // a bar of an icon drawn by a pseudo (4.92)
