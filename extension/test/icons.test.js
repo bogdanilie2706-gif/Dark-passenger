@@ -1023,3 +1023,13 @@ test('isRingTrack: the pale ring under the arc of a round chart (umami.is)', () 
   assert.ok(A.hasRingOnTop(ring('52', ring('52', null))));
   assert.ok(!A.hasRingOnTop(ring('52', ring('20', null))));
 });
+
+test('a drawing layer inside a link named logo is a logo (mixpanel.com)', () => {
+  const node = (localName, attrs, parent) => ({ localName, id: '', textContent: 'x', getAttribute: (n) => (n in attrs ? attrs[n] : null),
+    closest(sel) { for (let e = this; e; e = e.parent) if (e.localName === 'a' || (sel !== 'a' && e.getAttribute('data-framer-name') !== null)) return e; return null; }, parent });
+  const layer = (link) => node('div', { 'data-framer-name': 'Vector' }, node('a', link, null));
+  assert.ok(A.isLogoNamed(layer({ 'data-framer-name': 'MXP - Main Logo' })));
+  assert.ok(A.isLogoNamed(layer({ 'aria-label': 'Mixpanel logo - linking back to homepage' })));
+  assert.ok(!A.isLogoNamed(layer({ 'aria-label': 'Pricing' })));
+  assert.ok(!A.isLogoNamed(node('div', { 'data-framer-name': 'Vector' }, null)));
+});
