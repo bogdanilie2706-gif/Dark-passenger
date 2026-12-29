@@ -82,12 +82,22 @@
   function settle() {
     if (!document.documentElement || document.documentElement.hasAttribute(SETTLED_ATTR)) return;
     document.documentElement.setAttribute(SETTLED_ATTR, '');
+    dropBlanketRules();
     getComputedStyle(document.documentElement).backgroundColor; // our values in, transitions still off
     rememberPageBg(); // before the hold goes: read after it, it asked for one more restyle of the page (4.104)
     dropHold();
     guardSettled();
     // The index of class changes is needed next: build it in an idle moment, from the copies the first pass made.
     setTimeout(() => warmLater(), 0);
+  }
+
+  // The blanket never comes back, also when the page strips our mark from <html>: for the moment until the guard below puts
+  // it back, new elements got the blanket's colors, and their own transitions then started from those. We read the first
+  // step of that fade for the site's color (pendo.io: black questions on dark, convex.dev). The rule of <html> stays.
+  // In the same task as the mark, so the page is restyled once.
+  function dropBlanketRules() {
+    const el = document.getElementById(STYLE_ID);
+    try { while (el && el.sheet && el.sheet.cssRules.length > 1) el.sheet.deleteRule(1); } catch (e) { /* the mark alone does it */ }
   }
 
   // A page may strip every attribute from <html> and <body> and build its content again (React 19 when the server's
@@ -120,7 +130,10 @@
 
   function blanketColor(bg) {
     const el = document.getElementById(STYLE_ID);
-    if (el && DPColor.safeCssColor(bg) && RGB_RE.test(bg)) el.textContent = earlyCss(bg);
+    if (el && DPColor.safeCssColor(bg) && RGB_RE.test(bg)) {
+      el.textContent = earlyCss(bg);
+      if (document.documentElement.hasAttribute(SETTLED_ATTR)) dropBlanketRules();
+    }
   }
 
   // What the theme is learned from, read while our styles are off; also the site's own page color: the canvas shows

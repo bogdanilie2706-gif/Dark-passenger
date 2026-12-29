@@ -878,18 +878,6 @@
     return !!d && /[1-9]/.test(d);
   }
 
-  /** The color a running CSS transition of `el` ends in, or null when `prop` is not in one. */
-  function fadeEnd(el, prop) {
-    try {
-      for (const a of el.getAnimations()) {
-        const frames = a.effect && a.effect.getKeyframes();
-        const css = frames && frames.length ? frames[frames.length - 1][prop] : null;
-        if (a.transitionProperty && css && Color.parse(css)) return css;
-      }
-    } catch (e) { /* no animations here */ }
-    return null;
-  }
-
   /**
    * Take the elements of a pass out of the anti-flash blanket for good: this pass reads and themes them.
    * Switching the whole sheet off and on restyled every element of the page twice per pass, ~40% of the first
@@ -1514,7 +1502,6 @@
           }
           const cs = win.getComputedStyle(el);
           // html's computed bg is our anti-flash gray while the early style is on: use its original.
-          let fadingInk = null; // its text color too, when it is still changing
           let bgCss = cs.backgroundColor;
           if (el === html) {
             const h = readHtmlOriginal(doc, win); // out of our early rule already
@@ -1532,11 +1519,6 @@
               el.setAttribute(KEEP_ATTR, '');
               bgCss = cs.backgroundColor;
               el.removeAttribute(KEEP_ATTR);
-            }
-            // A button made just now may still be fading in from nothing (convex.dev's hero): read where the fade ends.
-            if (/[,(/]\s*0(\.\d+)?\)$/.test(bgCss) && isButtonEl(el) && !st.origBg.has(el) && hasTransition(cs)) {
-              bgCss = fadeEnd(el, 'backgroundColor') || bgCss;
-              fadingInk = fadeEnd(el, 'color');
             }
             st.origBg.set(el, Detect.opaqueLum(bgCss));
           }
@@ -1712,7 +1694,7 @@
             }
             if (el !== html && el !== body && !onHighlight && !knob) {
               const f = st.faces.get(el);
-              m = f && f.from === bgCss ? f.m : liftIfButton(el, bg, bgCss, m, fadingInk || cs.color, faceOf ? null : bgEff);
+              m = f && f.from === bgCss ? f.m : liftIfButton(el, bg, bgCss, m, cs.color, faceOf ? null : bgEff);
               // The label repeats the color of its button (cassandra.apache.org's links): one surface, one color.
               if (!f && bgEff && bg.a === 1 && Color.toCss(bgEff) !== m.css && repeatsButton(st, el, bgCss)) m = { same: false, css: Color.toCss(bgEff) };
             }
@@ -1938,7 +1920,7 @@
           // Long paragraph text gets a higher contrast target (owner decision Q6); children that
           // inherit the color inherit the flag, so a paragraph is never two-toned.
           const pEl = pEl0;
-          const colorCss = originalTextColor(st, win, pEl, fadingInk || cs.color, (css) => (ownWhite || (ownWhite = ownColored(win, cIdx, elements, css))).has(el));
+          const colorCss = originalTextColor(st, win, pEl, cs.color, (css) => (ownWhite || (ownWhite = ownColored(win, cIdx, elements, css))).has(el));
           const inherits = pEl && st.textColor.get(pEl) === colorCss;
           const isBody = isBodyText(el, cs) || (inherits && st.bodyText.get(pEl) === true) || isInlineBodyLink(el, cs, !!pEl && st.bodyText.get(pEl) === true);
           const readBefore = st.textColor.get(el) === colorCss && st.shownColor.has(el);
@@ -9258,7 +9240,7 @@
 
   const api = {
     addsCanvas, isUnderTitle, shadowOf, showsItsCopy, invertedLogo, isFaintDecor, onLightPhoto, addedStyles, stillLoading, isSwitchKnob, isCssCorner, tickedParts, switchTrack, unmixWhite, flagMask, isHomeAddress, isCopiedColor, percentCrop, isUnderPanel, lightKnob, iconOnOwnDisc, isCssStroke, isCutIcon, isLightDisc, besideBody, accentFloor, isLightSlash, isInkDot, isSmallDot, isFlake, veilAt, radialAt, pillUnder, sheerControlLine, isSheerLight, isSlanted, freezeColors, unfreezeColors, filterPaint, paintsDark, inlineSvgText, inlineSvgSize, layerDrawnSize, lightenInlineSvg, inlineIcons, sheetColorRules, rootRuleMatters, varPart, rootKind, keepsTextOverMedia, isPaleOn, lightGroundColor, coverCrop, groundUnderTexts, opaqueShare, textOnOwnBoxes, isLightTexturePixels, mayBeStrip, darkenStripPixels, isLightGroundPixels, isFlagField, isBandedField, brightGradient, maskedAway, lightenInlineSvg, isMeterFill, isFullInvert, turnedLight, dropBlend, darkenSvgGround, darkWatermark, darkPatternLayers, isMarkerStroke, swapWavePixels, coloredStrip, isCssTriangle, textureCrop, isPlatePixels, darkenPlatePixels, mayBePlainStrip, isSpritePosition, spriteCrop, outlineRole, coversViewBox, isIconBar, liftDarkInkPixels, isNamedLogo, isFlatWhiteLogo, logoFetchAllowed, isBlendOverlay, readLimitedImage, bgLogoUrl, bgLayerUrls, pseudoPaintsButton,
-    glyphOnSvgShape, drawingOf, accentStripe, fadeEnd, isRingTrack, hasRingOnTop, isTallIcon, pictureInSvg, isPictureStrip, isRampToPaper, isCardBand, onLightCards, isLoneSign, isInkDrawing, isNightGradient, tintedPaper, whitenPaper, isFlatWhiteLogo, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
+    glyphOnSvgShape, drawingOf, accentStripe, isRingTrack, hasRingOnTop, isTallIcon, pictureInSvg, isPictureStrip, isRampToPaper, isCardBand, onLightCards, isLoneSign, isInkDrawing, isNightGradient, tintedPaper, whitenPaper, isFlatWhiteLogo, isCaptionMark, isLightTextGradient, isLightShapePixels, letteringMask, liftLetteringPixels, darkenPaperPixels, isPseudoBackdrop, isHeaderPicture, headerPicture, endsInColor, isDivider, onDarkGround, blackPaint, isPaleBar, leaveBlanket, copyAllowed, fetchSheetText, sheetsOf, withoutStrangers, namedClasses, isMotionFilter, templatePaint, usePaintVars, smallDrawnWidth, pseudoCrop, onDarkGround, isBoxShape, isCutOutPhoto, isTintedPaper, isLetterPlate, textShowsOn, isFadePixels, isIconRing, fieldMask, holdForLabel, plateBefore, isToneOnTone, darkSymbol, rereadPage, lightOrder, expandRoots, isJpegUrl, isMaskIcon, parseWait, sizelessAt, widthOnlyAt, varUseIndex, subtreesReach, sampleScale, lateShadowHosts, drawnWidth, classIndexFor, motionOnly, setMapFn, getMapFn, sheetColorSelectors, colorRuleIndex, withoutHas, colorOnlyInherited, insideBigArtwork, customPropMayColor, sameSheetLoaded, sheetApplies, perSheetIndex, plainRule, plainStyle, mergeClassIndex, mergePseudoIndex, isStylesheetLink, rootClassTargets, colorClassIndex, classAttrTest, classAttrFlips, pseudoBoxIndex, subjectKey, mayHavePseudoBox, changedClasses, classChangeInert, originalTextColor, ownColored, isLightInlineSvg, isBodyText, isInlineBodyLink, isPrintOnly, withoutLooseNot, applyBaseline, applyToElements, originalLook, revertBaseline, cleanLeftovers, warmSheets, readUncovered, withOriginalLook, applyIconRules, classifyIconPixels, recolorIconPixels, keepsSiteFilter, graysOut, isDarkWhenGray, turnPainted, isTrianglePath, grayCss, sameColor, calmTint, glyphOnShapes, isMulticolorArtwork, isWhiteBoxPixels, isBannerShaped, evenGradientAnchor, shiftLike, shouldDropBgImage, lightTextIn, isLogoSized, withoutTransitions, isTextHighlight, subtleHighlight, liftAccentButton, liftPlainButton, stateBgRules, fillVars, stateBg, stateCss, restSelector, hiderOf, shownBox, cutOffFrom, gradientAt, weakestStop, shadowHost, ancestorsOf, forcesSlotted, fieldSurface, keepsBrightCta, visibleOutline, blendStack, twoToneInk, mapShadowColors, shadowLayerRole, isLineSize, isTextClip, lineGray,
     startObserver, stopObserver, waitFor, watchBlended, recolor, recolorTest, flushObserver, isObserving, pendingWork, keepCanvasClear, clearCanvasScheme, splitBatch, parkHidden, parkBoxes, runSlice, prioritize, collectFromRecords, isMotionOnly, samePageStyle, kindsOf, samplePage, isRootStyleInert, isSizeVarUpdate, firstSizeVars, varUse, varUseSelectors, isInertSheet, isShowHide, colorMarkMask, defaultSizeRect, isBlackAndWhite, keepsMapLook, isScrimIcon, restoreOwn, sameInk, cutOutWhite, isUnreadable, churnDelay, needsHalo, withShadows, docOrder, MAX_BATCH,
   };
 

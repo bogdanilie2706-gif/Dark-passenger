@@ -1014,14 +1014,6 @@ test('accentStripe: a long thin bar in a vivid color stays an accent (creativeco
   assert.strictEqual(A.accentStripe(1142, 19, { r: 0, g: 90, b: 200, a: 1 }, { r: 60, g: 130, b: 240, a: 1 }), null, 'mapped light enough');
 });
 
-test('fadeEnd: the color a running transition ends in (convex.dev)', () => {
-  const fade = (prop, to) => ({ transitionProperty: prop, effect: { getKeyframes: () => [{ [prop]: 'rgba(0, 0, 0, 0)' }, { [prop]: to }] } });
-  const el = { getAnimations: () => [fade('color', 'rgb(1, 2, 3)'), fade('backgroundColor', 'rgb(241, 241, 241)')] };
-  assert.strictEqual(A.fadeEnd(el, 'backgroundColor'), 'rgb(241, 241, 241)');
-  assert.strictEqual(A.fadeEnd({ getAnimations: () => [fade('color', 'red')] }, 'backgroundColor'), null);
-  assert.strictEqual(A.fadeEnd({}, 'backgroundColor'), null);
-});
-
 test('isRingTrack: the pale ring under the arc of a round chart (umami.is)', () => {
   const white = { r: 255, g: 255, b: 255, a: 1 };
   assert.ok(A.isRingTrack({ r: 238, g: 241, b: 247, a: 1 }, white));
