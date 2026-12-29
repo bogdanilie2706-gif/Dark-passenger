@@ -1042,3 +1042,8 @@ test('the gray dots of an SVG pattern are a texture, not ink (n8n.io)', () => {
   assert.ok(!A.isFaintDecor({ r: 120, g: 120, b: 120, a: 1 }, page, box, true));
   assert.ok(!A.isFaintDecor(dot, page, { width: 24, height: 24 }, true));
 });
+
+test('paddedSize: a box made high by its padding alone', () => {
+  assert.deepStrictEqual(A.paddedSize({ boxSizing: 'content-box', width: '10px', height: '0px', paddingTop: '0px', paddingBottom: '10px', paddingLeft: '0px', paddingRight: '0px' }), [10, 10]);
+  assert.deepStrictEqual(A.paddedSize({ boxSizing: 'border-box', width: '10px', height: '12px', paddingTop: '4px', paddingBottom: '4px', paddingLeft: '0px', paddingRight: '0px' }), [10, 12]);
+});
